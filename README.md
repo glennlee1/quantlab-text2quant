@@ -13,6 +13,7 @@ QuantLab Text2Quant 是一个本地优先的量化研究工作台。它把自然
 - 回测周期选择、权益曲线、收益、最大回撤和 Sharpe 展示
 - Plan → Ground → Execute → Validate → Revisit 研究工作流
 - 可编辑的待确认研究口径面板，确认内容会写入下一次任务和运行清单
+- 可编辑的 `config.json` 面板，配置覆盖会进入下一次 StrategySpec、策略代码和运行清单
 - 最近运行历史、策略文件索引和服务器端运行产物回放
 - walk-forward 窗口、基准、容量、参数邻域、反过拟合和点时数据验证计划
 - `run_manifest.json`、`review.json` 和策略文件保存，方便复现和审阅

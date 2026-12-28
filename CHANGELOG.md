@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Added an editable `config.json` panel for universe, period, lookback, rebalance, position limits, costs, execution timing, benchmark and cash rules.
+- Persisted configuration overrides into the next job, StrategySpec, generated code and run manifest.
+- Replaced placeholder strategy skeletons with a complete auditable fallback implementation and a completeness gate for Code Agent output.
+
 ## 0.3.1
 
 - Added editable confirmation controls for StrategySpec open questions.
