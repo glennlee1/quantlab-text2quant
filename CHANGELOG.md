@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Added server-side run history and strategy inventory APIs.
+- Added a StrategySpec / ResearchCandidate contract card and workflow rail in the UI.
+- Added deterministic walk-forward, benchmark, capacity, anti-overfit, parameter-neighborhood and point-in-time validation planning.
+- Added grounding and validator stages to the observable Agent trace.
+
 ## 0.2.0
 
 - Added a publishable repository layout with packaging, CI, license and contribution docs.

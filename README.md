@@ -11,6 +11,9 @@ QuantLab Text2Quant 是一个本地优先的量化研究工作台。它把自然
 - 策略代码生成与本地 Codex 适配
 - 确定性可靠性审查，覆盖未来函数、时点、复权、公司行动、幸存者偏差、T+1、涨跌停、停牌、成本、样本外和可解释性
 - 回测周期选择、权益曲线、收益、最大回撤和 Sharpe 展示
+- Plan → Ground → Execute → Validate → Revisit 研究工作流
+- 最近运行历史、策略文件索引和服务器端运行产物回放
+- walk-forward 窗口、基准、容量、参数邻域、反过拟合和点时数据验证计划
 - `run_manifest.json`、`review.json` 和策略文件保存，方便复现和审阅
 - 本地 HTTP 工作台，默认只监听 `127.0.0.1`
 
@@ -59,6 +62,10 @@ python -m quant_workbench.app
 
 - `GET /api/health`
 - `GET /api/projects`
+- `GET /api/runs`
+- `GET /api/runs/{run_id}`
+- `GET /api/strategies`
+- `GET /api/capabilities`
 - `POST /api/jobs`，请求体为 `{ "prompt": "...", "demo": true, "execute": false, "period_preset": "10y" }`
 - `GET /api/jobs/{job_id}`
 

@@ -78,6 +78,10 @@
             <time>—</time>
           </li>
         </ol>
+        <div class="run-history" id="runHistory" aria-label="最近研究运行">
+          <div class="run-history-head"><strong>最近运行</strong><button class="text-button" type="button" data-action="clear-history">清除</button></div>
+          <div class="run-history-list" id="runHistoryList"><span class="history-empty">本次会话还没有完成的研究运行</span></div>
+        </div>
         <div class="trace-footer"><button class="ghost-button" type="button" data-action="open-logs">打开完整日志</button><span>只读轨迹 · 可复制</span></div>
       </section>
 
@@ -93,6 +97,16 @@
           <button class="code-tab active" type="button" role="tab" aria-selected="true" data-file="strategy">strategy.py</button>
           <button class="code-tab" type="button" role="tab" aria-selected="false" data-file="config">config.json</button>
           <button class="code-tab" type="button" role="tab" aria-selected="false" data-file="manifest">data_manifest.json</button>
+        </div>
+        <div class="research-contract" id="researchContract" hidden>
+          <div class="contract-head"><div><span class="contract-kicker">StrategySpec / ResearchCandidate</span><strong id="contractTitle">研究契约</strong></div><span class="contract-status" id="contractStatus">待生成</span></div>
+          <div class="contract-grid">
+            <div><small>规格指纹</small><code id="contractFingerprint">—</code></div>
+            <div><small>验证计划</small><strong id="contractValidation">—</strong></div>
+            <div><small>比较基准</small><strong id="contractBenchmark">—</strong></div>
+            <div><small>数据与执行</small><strong id="contractExecution">—</strong></div>
+          </div>
+          <div class="workflow-rail" id="workflowRail" aria-label="研究工作流"><span data-workflow="plan">Plan</span><i>→</i><span data-workflow="ground">Ground</span><i>→</i><span data-workflow="execute">Execute</span><i>→</i><span data-workflow="validate">Validate</span><i>→</i><span data-workflow="revisit">Revisit</span></div>
         </div>
         <div class="editor-wrap">
           <div class="editor-gutter" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div>

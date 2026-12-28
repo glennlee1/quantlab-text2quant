@@ -20,6 +20,7 @@ from .agent_prompts import backtester_prompt, coder_prompt, reviewer_prompt, str
 from .codex_gateway import CodexGateway
 from .rules import review_strategy
 from .strategy_spec import ResearchCandidate, StrategySpec, validate_strategy_spec
+from .validation import build_validation_report
 
 
 _PACKAGE_RELIABILITY_REVIEW_PATH = Path(__file__).resolve().parent / "reliability_review.py"
@@ -462,6 +463,8 @@ class Orchestrator:
                 validation=spec_validation["overall"],
             )
 
+            job.event("grounding", "running", "数据契约 Agent 正在确认数据源、点时口径和交易规则")
+
             job.event("coder", "running", "代码 Agent 正在生成可审阅的策略文件")
             code_result = await self.gateway.ask(coder_prompt(spec), use_user_config=True)
             code_payload = code_result.parsed or {}
@@ -494,6 +497,7 @@ class Orchestrator:
                 "research_candidate": candidate.to_dict(),
                 "job_id": job.id,
                 "created_at": job.created_at,
+                "prompt": job.prompt,
                 "strategy_path": str(strategy_path),
                 "requested_by": "local_text2quant",
                 "engine": "AKQuant",
@@ -507,6 +511,7 @@ class Orchestrator:
                 },
                 "market": spec.get("market", "CN ETF"),
                 "strategy": {
+                    "name": spec.get("strategy_name"),
                     "type": spec.get("strategy_type", spec.get("strategy_family", "规则驱动")),
                     "normalized": spec.get("normalized_strategy", spec.get("objective", job.prompt)),
                     "lookback_bars": spec.get("lookback"),
@@ -562,7 +567,17 @@ class Orchestrator:
                     "strategy_spec": spec_validation,
                 },
             }
+            validation_report = build_validation_report(spec, manifest)
+            manifest["validation"]["deterministic_report"] = validation_report
+            job.data["validation"] = validation_report
             (run_dir / "run_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            job.event(
+                "grounding",
+                "completed",
+                "数据与验证契约已生成",
+                validation=validation_report.get("overall"),
+                windows=len(validation_report.get("walk_forward_windows", [])),
+            )
 
             job.event("reviewer", "running", "可靠性 Agent 正在检查未来函数和交易规则")
             local_review = review_strategy(code, spec)
@@ -571,9 +586,11 @@ class Orchestrator:
             llm_review = llm_review_result.parsed or {"overall": "WARN", "score": local_review["score"], "blocking_issues": [], "warnings": [{"name": "LLM 审查", "status": "WARN", "evidence": "无法解析结构化审查结果", "recommendation": "人工查看代码和数据口径"}], "checks": []}
             review = self._merge_reviews(local_review, llm_review, reliability_review)
             review = self._merge_spec_validation(review, spec_validation)
+            review = self._merge_validation_report(review, validation_report)
             job.data["review"] = review
             (run_dir / "review.json").write_text(json.dumps(review, ensure_ascii=False, indent=2), encoding="utf-8")
             job.event("reviewer", "completed" if review["overall"] != "BLOCK" else "blocked", f"可靠性审查结果 {review['overall']}", score=review["score"], checks=len(review["checks"]))
+            job.event("validator", "completed" if validation_report.get("overall") != "BLOCK" else "blocked", "稳健性验证门禁已完成", score=validation_report.get("score"), checks=len(validation_report.get("checks", [])))
 
             if job.demo and _is_verified_etf_demo_request(job.prompt, job.period_preset):
                 job.event("backtester", "completed", "演示模式使用已验证的本地 ETF 回测结果，没有再次执行策略代码")
@@ -613,6 +630,111 @@ class Orchestrator:
             job.status = "failed"
             job.error = f"{type(exc).__name__}: {exc}"
             job.event("orchestrator", "failed", job.error)
+
+    @staticmethod
+    def _read_json_file(path: Path) -> dict[str, Any]:
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else {}
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return {}
+
+    @staticmethod
+    def _summary_from_files(run_id: str, run_dir: Path) -> dict[str, Any]:
+        manifest = Orchestrator._read_json_file(run_dir / "run_manifest.json")
+        job_data = Orchestrator._read_json_file(run_dir / "job.json")
+        review = Orchestrator._read_json_file(run_dir / "review.json")
+        backtest = job_data.get("backtest") if isinstance(job_data.get("backtest"), Mapping) else {}
+        spec = job_data.get("spec") if isinstance(job_data.get("spec"), Mapping) else {}
+        if not spec:
+            strategy = manifest.get("strategy") if isinstance(manifest.get("strategy"), Mapping) else {}
+            spec = {"strategy_name": strategy.get("name"), "strategy_type": strategy.get("type"), "market": manifest.get("market")}
+        return {
+            "run_id": run_id,
+            "status": "completed" if job_data else "prepared",
+            "created_at": manifest.get("created_at"),
+            "prompt": manifest.get("prompt"),
+            "strategy_name": spec.get("strategy_name"),
+            "strategy_type": spec.get("strategy_type", spec.get("strategy_family")),
+            "market": spec.get("market", manifest.get("market")),
+            "period": manifest.get("backtest_period"),
+            "review_overall": review.get("overall"),
+            "review_score": review.get("score"),
+            "backtest_status": backtest.get("status"),
+            "metrics": backtest.get("metrics", {}),
+            "strategy_spec_fingerprint": manifest.get("strategy_spec_fingerprint"),
+            "path": str(run_dir),
+        }
+
+    def list_run_summaries(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return recent in-memory and persisted runs for the workbench history."""
+        summaries: dict[str, dict[str, Any]] = {}
+        for job in self.jobs.values():
+            spec = job.data.get("spec") if isinstance(job.data.get("spec"), Mapping) else {}
+            backtest = job.data.get("backtest") if isinstance(job.data.get("backtest"), Mapping) else {}
+            review = job.data.get("review") if isinstance(job.data.get("review"), Mapping) else {}
+            summaries[job.id] = {
+                "run_id": job.id,
+                "status": job.status,
+                "created_at": job.created_at,
+                "prompt": job.prompt,
+                "strategy_name": spec.get("strategy_name"),
+                "strategy_type": spec.get("strategy_type", spec.get("strategy_family")),
+                "market": spec.get("market"),
+                "period": spec.get("backtest_period"),
+                "review_overall": review.get("overall"),
+                "review_score": review.get("score"),
+                "backtest_status": backtest.get("status"),
+                "metrics": backtest.get("metrics", {}),
+                "strategy_spec_fingerprint": spec.get("strategy_spec_fingerprint"),
+                "path": str(self.workbench_root / "runs" / job.id),
+            }
+        runs_root = self.workbench_root / "runs"
+        if runs_root.exists():
+            run_dirs = sorted((path for path in runs_root.iterdir() if path.is_dir()), key=lambda path: path.stat().st_mtime, reverse=True)
+            for run_dir in run_dirs:
+                if run_dir.name not in summaries:
+                    summaries[run_dir.name] = self._summary_from_files(run_dir.name, run_dir)
+        return sorted(summaries.values(), key=lambda item: str(item.get("created_at") or ""), reverse=True)[: max(1, min(limit, 200))]
+
+    def get_run_detail(self, run_id: str) -> dict[str, Any] | None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
+            return None
+        job = self.jobs.get(run_id)
+        run_dir = self.workbench_root / "runs" / run_id
+        if job is not None:
+            return {
+                "run_id": job.id,
+                "status": job.status,
+                "prompt": job.prompt,
+                "created_at": job.created_at,
+                "events": job.events,
+                "data": job.data,
+                "error": job.error,
+                "manifest": self._read_json_file(run_dir / "run_manifest.json"),
+            }
+        if not run_dir.is_dir():
+            return None
+        return {
+            "run_id": run_id,
+            "status": "completed" if (run_dir / "job.json").exists() else "prepared",
+            "events": [],
+            "data": self._read_json_file(run_dir / "job.json"),
+            "review": self._read_json_file(run_dir / "review.json"),
+            "manifest": self._read_json_file(run_dir / "run_manifest.json"),
+        }
+
+    def list_strategies(self, limit: int = 100) -> list[dict[str, Any]]:
+        root = self.quantlab_root / "strategies" / "text2quant"
+        if not root.exists():
+            return []
+        result: list[dict[str, Any]] = []
+        for path in sorted(root.glob("*.py"), key=lambda item: item.stat().st_mtime, reverse=True)[: max(1, min(limit, 200))]:
+            try:
+                result.append({"name": path.name, "path": str(path), "size": path.stat().st_size, "modified_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()})
+            except OSError:
+                continue
+        return result
 
     @staticmethod
     def _merge_reviews(local: dict[str, Any], llm: dict[str, Any], reliability: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -672,6 +794,45 @@ class Orchestrator:
         merged["checks"] = checks
         merged["blocking_issues"] = blocking
         merged["warnings"] = warnings
+        merged["overall"] = "BLOCK" if blocking else ("WARN" if warnings else "PASS")
+        return merged
+
+    @staticmethod
+    def _merge_validation_report(review: dict[str, Any], validation: Mapping[str, Any]) -> dict[str, Any]:
+        """Expose deterministic validation findings in the review payload."""
+        merged = dict(review)
+        checks = list(merged.get("checks", []))
+        blocking = list(merged.get("blocking_issues", []))
+        warnings = list(merged.get("warnings", []))
+        for finding in validation.get("checks", []) if isinstance(validation, Mapping) else []:
+            if not isinstance(finding, Mapping):
+                continue
+            status = str(finding.get("status", "WARN")).upper()
+            if status not in {"PASS", "WARN", "BLOCK"}:
+                status = "WARN"
+            item = {
+                "name": f"Validation: {finding.get('code', 'check')}",
+                "status": status,
+                "evidence": str(finding.get("message", "")),
+                "recommendation": str(finding.get("recommendation", "")),
+                "category": str(finding.get("category", "validation")),
+                "source": "deterministic_validation",
+            }
+            checks.append(item)
+            if status == "BLOCK":
+                blocking.append(item)
+            elif status == "WARN":
+                warnings.append(item)
+        merged["checks"] = checks
+        merged["blocking_issues"] = blocking
+        merged["warnings"] = warnings
+        merged["validation"] = validation
+        try:
+            merged["score"] = min(float(merged.get("score", 100)), float(validation.get("score", 100)))
+            if float(merged["score"]).is_integer():
+                merged["score"] = int(merged["score"])
+        except (TypeError, ValueError):
+            pass
         merged["overall"] = "BLOCK" if blocking else ("WARN" if warnings else "PASS")
         return merged
 

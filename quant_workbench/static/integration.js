@@ -1,9 +1,105 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
-  const stageNames = { strategist: '策略设计 Agent', coder: '代码 Agent', backtester: '模拟回测 Agent', reviewer: '可靠性审查 Agent' };
+  const stageNames = { strategist: '策略设计 Agent', grounding: '数据契约 Agent', coder: '代码 Agent', backtester: '模拟回测 Agent', reviewer: '可靠性审查 Agent', validator: '稳健性验证 Agent' };
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let seen = 0;
   let activeRun = false;
+  const HISTORY_KEY = 'text2quant.research-history.v1';
+
+  function readHistory() {
+    try {
+      const value = JSON.parse(window.localStorage.getItem(HISTORY_KEY) || '[]');
+      return Array.isArray(value) ? value.slice(0, 8) : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function renderHistory() {
+    const list = $('#runHistoryList');
+    if (!list) return;
+    const history = readHistory();
+    if (!history.length) {
+      list.innerHTML = '<span class="history-empty">本次会话还没有完成的研究运行</span>';
+      return;
+    }
+    list.innerHTML = history.map((item) => `<button class="history-row" type="button" data-history-id="${escapeHtml(item.id)}"><span class="history-status ${String(item.status || '').toLowerCase()}"></span><span class="history-main"><strong>${escapeHtml(item.name || '未命名策略')}</strong><small>${escapeHtml(item.period || '周期待确认')} · ${escapeHtml(item.validation || '待复核')}</small></span><code>${escapeHtml(item.id || '—')}</code></button>`).join('');
+    list.querySelectorAll('[data-history-id]').forEach((button) => button.addEventListener('click', () => {
+      const item = history.find((entry) => entry.id === button.dataset.historyId);
+      if (item) loadHistoryRun(item.id);
+    }));
+  }
+
+  async function loadHistoryRun(runId) {
+    try {
+      const response = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+      if (!response.ok) throw new Error('运行记录不存在');
+      const detail = await response.json();
+      const job = {
+        job_id: detail.run_id,
+        status: detail.status,
+        prompt: detail.prompt || detail.manifest?.prompt || '',
+        events: detail.events || [],
+        data: detail.data || {},
+        error: detail.error || null,
+      };
+      seen = 0;
+      if ($('#traceList')) $('#traceList').innerHTML = '';
+      consume(job);
+      if (window.text2quantApi) window.text2quantApi.showToast(`已载入运行 ${runId}`);
+    } catch (error) {
+      if (window.text2quantApi) window.text2quantApi.showToast(`无法载入运行：${error.message || error}`);
+    }
+  }
+
+  async function hydrateHistory() {
+    try {
+      const response = await fetch('/api/runs?limit=8');
+      if (!response.ok) return;
+      const payload = await response.json();
+      const serverRuns = Array.isArray(payload.runs) ? payload.runs : [];
+      if (!serverRuns.length) return;
+      const current = readHistory();
+      const merged = [...serverRuns.map((item) => ({
+        id: item.run_id,
+        name: item.strategy_name || item.strategy_type || '自然语言策略',
+        period: item.period?.start && item.period?.end ? `${item.period.start} 至 ${item.period.end}` : item.period?.preset || '周期待确认',
+        validation: item.review_overall || item.backtest_status || '待复核',
+        status: item.review_overall === 'BLOCK' ? 'blocked' : item.status,
+      })), ...current];
+      const deduped = [];
+      const seenIds = new Set();
+      merged.forEach((item) => { if (item.id && !seenIds.has(item.id)) { seenIds.add(item.id); deduped.push(item); } });
+      try { window.localStorage.setItem(HISTORY_KEY, JSON.stringify(deduped.slice(0, 8))); } catch (error) { /* local history is optional */ }
+      renderHistory();
+    } catch (error) {
+      // The UI remains usable when the server-side history endpoint is unavailable.
+    }
+  }
+
+  function rememberRun(job) {
+    if (!job || !['completed', 'failed'].includes(job.status)) return;
+    const id = job.job_id || job.id;
+    if (!id) return;
+    const spec = job.data?.spec || {};
+    const period = spec.backtest_period || {};
+    const range = period.start && period.end ? `${period.start} 至 ${period.end}` : period.preset || '周期待确认';
+    const validation = job.data?.review?.overall || job.data?.spec_validation?.overall || (job.status === 'failed' ? '失败' : '待复核');
+    const current = readHistory().filter((item) => item.id !== id);
+    current.unshift({ id, name: spec.strategy_name || spec.strategy_type || '自然语言策略', period: range, validation, status: validation === 'BLOCK' ? 'blocked' : job.status });
+    try { window.localStorage.setItem(HISTORY_KEY, JSON.stringify(current.slice(0, 8))); } catch (error) { /* local history is optional */ }
+    renderHistory();
+  }
+
+  renderHistory();
+  hydrateHistory();
+  window.text2quantHistory = {
+    clear() {
+      try { window.localStorage.removeItem(HISTORY_KEY); } catch (error) { /* local history is optional */ }
+      renderHistory();
+      if (window.text2quantApi) window.text2quantApi.showToast('最近运行已清除');
+    },
+  };
 
   function formatDate(date) {
     const year = date.getFullYear();
@@ -74,6 +170,43 @@
     if (editor && code) editor.textContent = code;
     const title = $('#codeTitle');
     if (title && path) title.textContent = `策略代码 · ${path.split('\\').slice(-1)[0]}`;
+  }
+
+  function renderResearchContract(job) {
+    const contract = $('#researchContract');
+    if (!contract) return;
+    const spec = job?.data?.spec;
+    if (!spec) {
+      contract.hidden = true;
+      return;
+    }
+    const validation = job.data?.spec_validation || spec.spec_validation || {};
+    const review = job.data?.review || {};
+    const fingerprint = spec.strategy_spec_fingerprint || validation.fingerprint || '—';
+    const plan = spec.validation_plan || '待补充样本外验证';
+    const period = spec.backtest_period || {};
+    const oos = period.out_of_sample_start && period.out_of_sample_end ? ` · OOS ${period.out_of_sample_start} 至 ${period.out_of_sample_end}` : '';
+    const execution = spec.execution || {};
+    const frequency = spec.data_frequency || '频率待确认';
+    const fill = execution.fill_time || '成交时点待确认';
+    const settlement = execution.t_plus_one ? 'T+1' : 'T+0';
+    const status = validation.overall || review.overall || 'WARN';
+    const statusText = status === 'PASS' ? '可进入回测' : status === 'BLOCK' ? '需要修复' : '需要复核';
+    const title = $('#contractTitle');
+    const statusNode = $('#contractStatus');
+    const fingerprintNode = $('#contractFingerprint');
+    const validationNode = $('#contractValidation');
+    const benchmarkNode = $('#contractBenchmark');
+    const executionNode = $('#contractExecution');
+    if (title) title.textContent = spec.strategy_name || spec.strategy_type || '研究契约';
+    if (statusNode) { statusNode.textContent = statusText; statusNode.className = `contract-status ${status.toLowerCase()}`; }
+    if (fingerprintNode) fingerprintNode.textContent = fingerprint;
+    if (validationNode) validationNode.textContent = `${plan}${oos}`;
+    if (benchmarkNode) benchmarkNode.textContent = spec.benchmark || '待确认基准';
+    if (executionNode) executionNode.textContent = `${frequency} · ${fill} · ${settlement}`;
+    contract.hidden = false;
+    const workflow = { plan: true, ground: Boolean(spec.data_requirements?.length), execute: job.data?.backtest?.status && !['WAITING_CONFIRMATION', 'BLOCKED'].includes(job.data.backtest.status), validate: Boolean(job.data?.review), revisit: Boolean((spec.open_questions || []).length || (job.data?.review?.warnings || []).length) };
+    document.querySelectorAll('[data-workflow]').forEach((node) => node.classList.toggle('complete', Boolean(workflow[node.dataset.workflow])));
   }
 
   function renderEquityChart(backtest) {
@@ -188,7 +321,7 @@
     if (!pane) return;
     const overall = review.overall || 'WARN';
     const score = review.score ?? '—';
-    pane.innerHTML = `<div class="reliability-header"><span class="reliability-score">${escapeHtml(score)}</span><div><strong>可靠性评分 · ${overall === 'PASS' ? '通过' : overall === 'BLOCK' ? '阻断' : '需复核'}</strong><p>以下检查由规则 Agent 和本地 Codex 审查 Agent 合并生成。</p></div></div><div class="checks-grid">${(review.checks || []).map((c) => `<div class="check-row ${c.status === 'PASS' ? 'pass' : 'warn'}"><span>${c.status === 'PASS' ? '✓' : '!'}</span><div><strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(c.evidence)}<br/>${escapeHtml(c.recommendation)}</small></div><b>${c.status === 'PASS' ? '通过' : c.status === 'BLOCK' ? '阻断' : '关注'}</b></div>`).join('')}</div>`;
+    pane.innerHTML = `<div class="reliability-header ${overall.toLowerCase()}"><span class="reliability-score">${escapeHtml(score)}</span><div><strong>可靠性评分 · ${overall === 'PASS' ? '通过' : overall === 'BLOCK' ? '阻断' : '需复核'}</strong><p>以下检查由规则 Agent、本地 Codex 和 StrategySpec 门禁合并生成。</p></div></div><div class="checks-grid">${(review.checks || []).map((c) => { const state = c.status === 'PASS' ? 'pass' : c.status === 'BLOCK' ? 'block' : 'warn'; return `<div class="check-row ${state}"><span>${c.status === 'PASS' ? '✓' : c.status === 'BLOCK' ? '×' : '!'}</span><div><strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(c.evidence)}<br/>${escapeHtml(c.recommendation)}</small></div><b>${c.status === 'PASS' ? '通过' : c.status === 'BLOCK' ? '阻断' : '关注'}</b></div>`; }).join('')}</div>`;
   }
 
   function consume(job) {
@@ -200,9 +333,11 @@
       seen = job.events.length;
     }
     renderSpec(job.data?.spec);
+    renderResearchContract(job);
     renderCode(job.data?.code, job.data?.strategy_path);
     renderMetrics(job.data?.backtest);
     renderReview(job.data?.review);
+    if (job.status === 'completed' || job.status === 'failed') rememberRun(job);
   }
 
   window.text2quantTransport = {
@@ -236,6 +371,7 @@
         }
         const final = await fetch(`/api/jobs/${created.job_id}`).then((r) => r.json());
         consume(final);
+        rememberRun(final);
         if (window.text2quantApi) window.text2quantApi.renderRun({status: final.status === 'completed' ? 'done' : 'error', error: final.error ? {message: final.error} : null});
         if (window.text2quantApi) window.text2quantApi.showToast(final.status === 'completed' ? '多 Agent 研究闭环已完成' : '研究任务失败，请查看轨迹');
         return final;

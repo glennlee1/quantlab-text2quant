@@ -91,6 +91,7 @@
     else if (action === 'open-logs') toast('日志面板将在 FastAPI 接入后打开');
     else if (action === 'open-git') toast('Git 历史接口：GET /api/projects/{id}/commits');
     else if (action === 'edit-assumptions') toast('可编辑交易口径、数据口径与验证窗口');
+    else if (action === 'clear-history' && window.text2quantHistory) window.text2quantHistory.clear();
     else if (action === 'download-trades') toast('成交明细导出已准备');
     else if (action === 'export') toast('结果导出接口：GET /api/runs/{run_id}/report');
   }));
