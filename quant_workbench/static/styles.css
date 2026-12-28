@@ -204,6 +204,8 @@ h2 { font-size: 17px; letter-spacing: -.025em; }
 .spec-tags, .spec-questions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .spec-tags span { color: #327866; background: #eef8f4; border: 1px solid #dcefe8; border-radius: 999px; padding: 4px 7px; font-size: 9px; }
 .spec-questions { padding-top: 9px; border-top: 1px dashed #e1ebe8; }
+.spec-questions-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.spec-confirm-link { padding: 0; font-size: 11px; }
 .spec-questions span { color: #9b6c23; background: #fff7e8; border: 1px solid #f5e4bf; border-radius: 999px; padding: 4px 7px; font-size: 9px; }
 .assumption-pill { color: #287361; background: #edf8f4; border-color: #d9efe8; border-radius: 6px; }
 .text-button { color: #147d68; }
