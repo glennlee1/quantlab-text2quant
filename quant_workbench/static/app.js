@@ -73,8 +73,17 @@
     tab.classList.add('active'); tab.setAttribute('aria-selected', 'true');
     const file = tab.dataset.file;
     const editor = $('#codeEditor');
-    if (file === 'config') editor.innerHTML = '<span class="punct">{</span>\n  <span class="key">&quot;broker_profile&quot;</span>: <span class="str">&quot;cn_stock_standard&quot;</span>,\n  <span class="key">&quot;t_plus_one&quot;</span>: <span class="bool">true</span>,\n  <span class="key">&quot;slippage&quot;</span>: <span class="num">0.0002</span>,\n  <span class="key">&quot;start_time&quot;</span>: <span class="str">&quot;2016-06-01&quot;</span>,\n  <span class="key">&quot;end_time&quot;</span>: <span class="str">&quot;2026-12-23&quot;</span>\n<span class="punct">}</span>';
-    else if (file === 'manifest') editor.innerHTML = '<span class="key">dataset_id</span>: <span class="str">&quot;rotation_bundle_v3&quot;</span>\n<span class="key">source</span>: <span class="str">&quot;local-parquet&quot;</span>\n<span class="key">price_for_fill</span>: <span class="str">&quot;raw&quot;</span>\n<span class="key">price_for_signal</span>: <span class="str">&quot;total_return&quot;</span>\n<span class="key">corporate_actions</span>: <span class="num">12</span>\n<span class="key">quality_status</span>: <span class="str">&quot;verified_with_warnings&quot;</span>';
+    const editorWrap = $('#editorWrap');
+    const configPanel = $('#configEditorPanel');
+    if (file === 'config') {
+      if (editorWrap) editorWrap.hidden = true;
+      if (configPanel) configPanel.hidden = false;
+      window.text2quantConfig?.refresh();
+      return;
+    }
+    if (editorWrap) editorWrap.hidden = false;
+    if (configPanel) configPanel.hidden = true;
+    if (file === 'manifest') editor.innerHTML = '<span class="key">dataset_id</span>: <span class="str">&quot;rotation_bundle_v3&quot;</span>\n<span class="key">source</span>: <span class="str">&quot;local-parquet&quot;</span>\n<span class="key">price_for_fill</span>: <span class="str">&quot;raw&quot;</span>\n<span class="key">price_for_signal</span>: <span class="str">&quot;total_return&quot;</span>\n<span class="key">corporate_actions</span>: <span class="num">12</span>\n<span class="key">quality_status</span>: <span class="str">&quot;verified_with_warnings&quot;</span>';
     else editor.innerHTML = '<span class="kw">class</span> <span class="type">GeneratedStrategy</span>(<span class="type">Strategy</span>):\n    <span class="str">&quot;&quot;&quot;由自然语言策略规格生成，信号和成交时点分离。&quot;&quot;&quot;</span>\n    <span class="kw">def</span> <span class="fn">on_bar</span>(<span class="self">self</span>, bar: <span class="type">Bar</span>):\n        <span class="cm"># 只使用当前及历史数据，成交时点单独处理</span>\n        <span class="kw">if</span> <span class="self">self</span>.is_rebalance_day(bar.timestamp):\n            signal_value = <span class="self">self</span>.compute_signal(bar.symbol)\n            <span class="self">self</span>.apply_position(signal_value, fill_time=<span class="str">&quot;next_open&quot;</span>)\n        <span class="self">self</span>.risk_guard(max_drawdown=<span class="num">0.20</span>)';
     }));
 

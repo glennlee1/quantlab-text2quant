@@ -309,6 +309,9 @@ def fallback_code(spec: dict[str, Any]) -> str:
     symbols = [item.get("symbol", "UNSPECIFIED") for item in spec.get("universe", []) if isinstance(item, Mapping)] or ["UNSPECIFIED"]
     lookback = int(spec.get("lookback", 60) or 60)
     family = str(spec.get("strategy_family", "规则驱动"))
+    derived = spec.get("derived_parameters") if isinstance(spec.get("derived_parameters"), Mapping) else {}
+    top_k = int(derived.get("top_k", derived.get("max_positions", 2)) or 2)
+    max_position_weight = float(derived.get("default_max_position_weight", 1.0 / max(top_k, 1)) or (1.0 / max(top_k, 1)))
     execution = spec.get("execution") if isinstance(spec.get("execution"), Mapping) else {}
     fees = execution.get("fees") if isinstance(execution.get("fees"), Mapping) else {}
     symbols_literal = repr(symbols)
@@ -317,57 +320,221 @@ def fallback_code(spec: dict[str, Any]) -> str:
     lot_size_literal = repr(int(execution.get("lot_size", 1) or 1))
     commission_literal = repr(float(fees.get("commission_rate", 0.0) or 0.0))
     slippage_literal = repr(float(execution.get("slippage", 0.0) or 0.0))
+    top_k_literal = repr(max(1, min(top_k, len(symbols))))
+    max_position_literal = repr(max(0.0, min(max_position_weight, 1.0)))
     return f'''from akquant import Bar, Strategy
+from math import isfinite
 
 
 class Text2QuantStrategy(Strategy):
-    """{family} strategy skeleton generated from a natural-language request.
+    """Auditable {family} strategy generated from a StrategySpec.
 
-    This file is intentionally auditable. It uses bars available at the current
-    timestamp only. Fill timing, costs, lot size, T+1 and corporate actions are
-    configured in the run manifest before an executable backtest is allowed.
+    The signal is calculated from the current bar and historical bars only.
+    The engine executes target weights using the configured next-open fill rule.
+    No future bars, forward fills, network calls, or file writes are used here.
     """
 
     symbols = {symbols_literal}
     lookback = {lookback}
     strategy_family = {family_literal}
+    top_k = {top_k_literal}
+    max_position_weight = {max_position_literal}
 
     def on_start(self):
         self.history = {{symbol: [] for symbol in self.symbols}}
+        self.volumes = {{symbol: [] for symbol in self.symbols}}
+        self.last_rebalance = None
+        self._timestamp_symbols = set()
+        self._timestamp = None
+        self.signal_log = []
+        self.rejected_orders = []
         self.commission_rate = {commission_literal}
         self.slippage = {slippage_literal}
         self.t_plus_one = {t_plus_one_literal}
         self.lot_size = {lot_size_literal}
 
+    @staticmethod
+    def _number(value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if isfinite(value) else None
+
     def _score(self, values):
+        """Return one point-in-time score. None means insufficient history."""
         if len(values) < self.lookback:
             return None
-        recent = values[-1]
-        anchor = values[-self.lookback]
-        if anchor == 0:
+        window = values[-self.lookback:]
+        recent = window[-1]
+        anchor = window[0]
+        if anchor is None or recent is None or anchor == 0:
             return None
         if self.strategy_family == "均值回归":
-            mean = sum(values[-self.lookback:]) / self.lookback
-            return (mean - recent) / mean if mean else None
-        if self.strategy_family == "趋势/均线":
+            average = sum(window) / len(window)
+            return (average - recent) / average if average else None
+        if self.strategy_family in ("趋势/均线", "趋势", "均线"):
             short = max(2, self.lookback // 3)
-            return (sum(values[-short:]) / short) - (sum(values[-self.lookback:]) / self.lookback)
+            fast = sum(values[-short:]) / short
+            slow = sum(window) / len(window)
+            return fast / slow - 1.0 if slow else None
         return recent / anchor - 1.0
 
+    def _tradeable(self, bar):
+        """Apply available venue flags without assuming optional Bar fields."""
+        if getattr(bar, "suspended", False) or getattr(bar, "is_tradable", True) is False:
+            return False
+        volume = self._number(getattr(bar, "volume", None))
+        return volume is None or volume > 0
+
+    def _rebalance_due(self, timestamp, symbol):
+        # AKQuant may deliver one Bar per symbol. Wait until the current
+        # timestamp has supplied every configured symbol so ranking does not
+        # accidentally use a mixture of current and stale closes.
+        if timestamp != self._timestamp:
+            self._timestamp = timestamp
+            self._timestamp_symbols = set()
+        self._timestamp_symbols.add(symbol)
+        if len(self._timestamp_symbols) < len(self.symbols):
+            return False
+        if timestamp == self.last_rebalance or not self.is_rebalance_day(timestamp):
+            return False
+        self.last_rebalance = timestamp
+        return True
+
+    def _rank(self):
+        scores = {{symbol: self._score(values) for symbol, values in self.history.items()}}
+        ranked = sorted(
+            ((symbol, score) for symbol, score in scores.items() if score is not None),
+            key=lambda item: item[1], reverse=True,
+        )
+        return scores, ranked[:self.top_k]
+
+    def _target_weights(self, leaders):
+        if not leaders:
+            return {{symbol: 0.0 for symbol in self.symbols}}
+        equal_weight = min(1.0 / len(leaders), self.max_position_weight)
+        return {{symbol: (equal_weight if symbol in leaders else 0.0) for symbol in self.symbols}}
+
     def on_bar(self, bar: Bar):
-        # The signal uses only the current bar and historical bars. No future
-        # shift, forward fill, or same-bar close execution is permitted.
         if bar.symbol not in self.history:
             return
-        self.history[bar.symbol].append(float(bar.close))
-        if not self.is_rebalance_day(bar.timestamp):
+        close = self._number(getattr(bar, "close", None))
+        if close is None or not self._tradeable(bar):
+            self.rejected_orders.append({{"symbol": bar.symbol, "timestamp": bar.timestamp, "reason": "untradeable_bar"}})
             return
-        scores = {{symbol: self._score(values) for symbol, values in self.history.items()}}
-        leaders = [symbol for symbol, score in sorted(scores.items(), key=lambda item: item[1] if item[1] is not None else float("-inf"), reverse=True) if score is not None][:2]
-        target_weight = 1.0 / len(leaders) if leaders else 0.0
+        self.history[bar.symbol].append(close)
+        self.volumes[bar.symbol].append(self._number(getattr(bar, "volume", None)))
+        if not self._rebalance_due(bar.timestamp, bar.symbol):
+            return
+        scores, ranked = self._rank()
+        leaders = [symbol for symbol, _score in ranked]
+        weights = self._target_weights(leaders)
+        self.signal_log.append({{
+            "timestamp": bar.timestamp,
+            "scores": scores,
+            "selected": leaders,
+            "target_weights": weights,
+        }})
+        # Signals are generated on this bar. The configured engine fill rule
+        # controls when these target orders become positions.
         for symbol in self.symbols:
-            self.order_target_percent(target_percent=target_weight if symbol in leaders else 0.0, symbol=symbol)
+            self.order_target_percent(target_percent=weights[symbol], symbol=symbol)
 '''
+
+
+def apply_config_overrides(spec: Mapping[str, Any], overrides: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Apply explicit workbench edits to the canonical planner payload.
+
+    The editable config is intentionally narrow. Only fields that have a clear
+    StrategySpec meaning are accepted, and nested execution/cost values are
+    copied instead of replacing the planner's remaining defaults.
+    """
+    result = dict(spec)
+    if not isinstance(overrides, Mapping):
+        return result
+
+    if isinstance(overrides.get("universe"), list):
+        universe: list[dict[str, Any]] = []
+        for item in overrides["universe"]:
+            if isinstance(item, Mapping):
+                symbol = str(item.get("symbol") or item.get("name") or "").strip()
+                name = str(item.get("name") or symbol).strip()
+            else:
+                symbol = str(item).strip()
+                name = symbol
+            if symbol:
+                universe.append({"symbol": symbol, "name": name})
+        if universe:
+            result["universe"] = universe
+
+    if overrides.get("lookback") is not None:
+        try:
+            result["lookback"] = max(1, min(int(overrides["lookback"]), 10000))
+        except (TypeError, ValueError):
+            pass
+    if isinstance(overrides.get("data_frequency"), str) and overrides["data_frequency"].strip():
+        result["data_frequency"] = overrides["data_frequency"].strip()
+    if isinstance(overrides.get("benchmark"), str):
+        result["benchmark"] = overrides["benchmark"].strip() or None
+
+    derived = dict(result.get("derived_parameters") or {}) if isinstance(result.get("derived_parameters"), Mapping) else {}
+    if result.get("lookback") is not None:
+        derived["lookback_bars"] = result["lookback"]
+    if isinstance(overrides.get("rebalance_frequency"), str) and overrides["rebalance_frequency"].strip():
+        frequency = overrides["rebalance_frequency"].strip()
+        derived["rebalance_frequency"] = frequency
+        labels = {"1d": "每日", "1wk": "每周", "1mo": "每月"}
+        result["rebalance"] = f"{labels.get(frequency, frequency)}调仓，信号与成交时点分离"
+    if overrides.get("max_position_weight") is not None:
+        try:
+            max_weight = max(0.0, min(float(overrides["max_position_weight"]), 1.0))
+            derived["default_max_position_weight"] = max_weight
+            result["portfolio_construction"] = f"按策略信号建仓，单标的最大权重 {max_weight:.2%}"
+        except (TypeError, ValueError):
+            pass
+    result["derived_parameters"] = derived
+
+    if overrides.get("allow_cash") is not None:
+        risk_controls = [item for item in result.get("risk_controls", []) if isinstance(item, str)]
+        risk_controls = [item for item in risk_controls if "空仓" not in item]
+        risk_controls.append("允许空仓，未满足信号时保留现金" if bool(overrides["allow_cash"]) else "必须保持目标仓位，禁止因无信号主动空仓")
+        result["risk_controls"] = risk_controls
+
+    execution = dict(result.get("execution") or {}) if isinstance(result.get("execution"), Mapping) else {}
+    for key in ("signal_time", "fill_time", "t_plus_one", "lot_size", "slippage"):
+        if key in overrides and overrides[key] is not None:
+            execution[key] = overrides[key]
+    if isinstance(overrides.get("execution"), Mapping):
+        for key in ("signal_time", "fill_time", "t_plus_one", "lot_size", "slippage"):
+            if key in overrides["execution"] and overrides["execution"][key] is not None:
+                execution[key] = overrides["execution"][key]
+        if isinstance(overrides["execution"].get("fees"), Mapping):
+            fees = dict(execution.get("fees") or {}) if isinstance(execution.get("fees"), Mapping) else {}
+            for key in ("commission_rate", "stamp_tax_rate", "transfer_fee_rate", "min_commission"):
+                if key in overrides["execution"]["fees"] and overrides["execution"]["fees"][key] is not None:
+                    fees[key] = overrides["execution"]["fees"][key]
+            execution["fees"] = fees
+    result["execution"] = execution
+
+    if isinstance(overrides.get("backtest_period"), Mapping):
+        result["backtest_period"] = dict(overrides["backtest_period"])
+    return result
+
+
+def _strategy_code_is_complete(code: str) -> bool:
+    """Reject empty or placeholder agent output before it reaches the editor."""
+    normalized = str(code or "").lower()
+    required = (
+        "class text2quantstrategy",
+        "def on_start",
+        "def on_bar",
+        "def _score",
+        "order_target_percent",
+        "target_weights",
+    )
+    placeholders = ("todo", "pass  #", "skeleton", "not implemented")
+    return len(code.strip()) >= 1800 and all(item in normalized for item in required) and not any(item in normalized for item in placeholders)
 
 
 def enrich_spec(spec: dict[str, Any], request: str) -> dict[str, Any]:
@@ -390,6 +557,7 @@ class Job:
     period_end: str | None = None
     period_preset: str = "10y"
     confirmations: list[str] = field(default_factory=list)
+    config_overrides: dict[str, Any] = field(default_factory=dict)
     created_at: str = field(default_factory=_now)
     status: str = "queued"
     events: list[dict[str, Any]] = field(default_factory=list)
@@ -419,8 +587,19 @@ class Orchestrator:
         period_end: str | None = None,
         period_preset: str = "10y",
         confirmations: list[str] | None = None,
+        config_overrides: Mapping[str, Any] | None = None,
     ) -> Job:
-        job = Job(uuid.uuid4().hex[:12], prompt.strip(), demo, execute, period_start, period_end, period_preset, list(confirmations or []))
+        job = Job(
+            uuid.uuid4().hex[:12],
+            prompt.strip(),
+            demo,
+            execute,
+            period_start,
+            period_end,
+            period_preset,
+            list(confirmations or []),
+            dict(config_overrides or {}),
+        )
         self.jobs[job.id] = job
         asyncio.create_task(self.run(job))
         return job
@@ -443,6 +622,7 @@ class Orchestrator:
                 spec = fallback_spec(strategy_request)
             else:
                 spec = enrich_spec(spec, strategy_request)
+            spec = apply_config_overrides(spec, job.config_overrides)
             spec["backtest_period"] = {
                 "preset": job.period_preset,
                 "start": job.period_start,
@@ -473,11 +653,12 @@ class Orchestrator:
 
             job.event("coder", "running", "代码 Agent 正在生成可审阅的策略文件")
             code_result = await self.gateway.ask(coder_prompt(spec), use_user_config=True)
-            code_payload = code_result.parsed or {}
+            code_payload = code_result.parsed if isinstance(code_result.parsed, Mapping) else {}
             code = str(code_payload.get("code", ""))
-            if not code.strip():
+            code_fallback = not _strategy_code_is_complete(code)
+            if code_fallback:
                 code = fallback_code(spec)
-                code_payload = {"code": code, "filename": "text2quant_strategy.py", "entrypoint": "Text2QuantStrategy", "dependencies": ["akquant"], "notes": ["Codex 输出不可解析，使用受控示例骨架"]}
+                code_payload = {"code": code, "filename": "text2quant_strategy.py", "entrypoint": "Text2QuantStrategy", "dependencies": ["akquant"], "notes": ["Agent 输出未满足完整策略代码门槛，使用可审阅的受控策略实现"]}
             filename = re.sub(r"[^A-Za-z0-9_.-]", "_", str(code_payload.get("filename", "text2quant_strategy.py")))
             if not filename.endswith(".py"):
                 filename += ".py"
@@ -487,7 +668,7 @@ class Orchestrator:
             strategy_path.write_text(code, encoding="utf-8")
             job.data["code"] = code
             job.data["strategy_path"] = str(strategy_path)
-            job.event("coder", "completed", "策略文件已保存到 QuantLab 项目目录", path=str(strategy_path), duration_s=code_result.duration_s, fallback=not bool(code_result.parsed))
+            job.event("coder", "completed", "策略文件已保存到 QuantLab 项目目录", path=str(strategy_path), duration_s=code_result.duration_s, fallback=code_fallback)
 
             execution = spec.get("execution") if isinstance(spec.get("execution"), Mapping) else {}
             fees = execution.get("fees") if isinstance(execution.get("fees"), Mapping) else {}
@@ -505,6 +686,7 @@ class Orchestrator:
                 "created_at": job.created_at,
                 "prompt": job.prompt,
                 "confirmed_assumptions": job.confirmations,
+                "config_overrides": job.config_overrides,
                 "strategy_path": str(strategy_path),
                 "requested_by": "local_text2quant",
                 "engine": "AKQuant",

@@ -114,16 +114,58 @@
           </div>
           <div class="workflow-rail" id="workflowRail" aria-label="研究工作流"><span data-workflow="plan">Plan</span><i>→</i><span data-workflow="ground">Ground</span><i>→</i><span data-workflow="execute">Execute</span><i>→</i><span data-workflow="validate">Validate</span><i>→</i><span data-workflow="revisit">Revisit</span></div>
         </div>
-        <div class="editor-wrap">
+        <div class="editor-wrap" id="editorWrap">
           <div class="editor-gutter" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div>
-          <pre class="code-editor" id="codeEditor" tabindex="0" aria-label="代码预览"><code><span class="kw">class</span> <span class="type">GeneratedStrategy</span>(<span class="type">Strategy</span>):
-    <span class="str">&quot;&quot;&quot;由自然语言策略规格生成，信号和成交时点分离。&quot;&quot;&quot;</span>
-    <span class="kw">def</span> <span class="fn">on_bar</span>(<span class="self">self</span>, bar: <span class="type">Bar</span>):
-        <span class="cm"># 只使用当前及历史数据，成交时点单独处理</span>
-        <span class="kw">if</span> <span class="self">self</span>.is_rebalance_day(bar.timestamp):
-            signal_value = <span class="self">self</span>.compute_signal(bar.symbol)
-            <span class="self">self</span>.apply_position(signal_value, fill_time=<span class="str">&quot;next_open&quot;</span>)
-        <span class="self">self</span>.risk_guard(max_drawdown=<span class="num">0.20</span>)</code></pre>
+          <pre class="code-editor" id="codeEditor" tabindex="0" aria-label="代码预览"><code>from akquant import Bar, Strategy
+
+
+class GeneratedStrategy(Strategy):
+    &quot;&quot;&quot;运行后会替换为当前自然语言策略的完整源码。&quot;&quot;&quot;
+
+    symbols = [&quot;AAPL&quot;, &quot;MSFT&quot;]
+    lookback = 60
+    top_k = 2
+    max_position_weight = 0.5
+
+    def on_start(self):
+        self.history = {symbol: [] for symbol in self.symbols}
+        self.signal_log = []
+
+    def score(self, values):
+        if len(values) &lt; self.lookback:
+            return None
+        return values[-1] / values[-self.lookback] - 1.0
+
+    def on_bar(self, bar: Bar):
+        if bar.symbol not in self.history:
+            return
+        self.history[bar.symbol].append(float(bar.close))
+        if not self.is_rebalance_day(bar.timestamp):
+            return
+        scores = {symbol: self.score(values) for symbol, values in self.history.items()}
+        leaders = sorted(scores, key=lambda symbol: scores[symbol] or float(&quot;-inf&quot;), reverse=True)[:self.top_k]
+        weight = min(1.0 / max(len(leaders), 1), self.max_position_weight)
+        for symbol in self.symbols:
+            self.order_target_percent(symbol=symbol, target_percent=weight if symbol in leaders else 0.0)</code></pre>
+        </div>
+        <div class="config-editor-panel" id="configEditorPanel" hidden>
+          <div class="config-editor-head"><div><strong>可编辑回测配置</strong><small>保存后会作为下一次策略生成和回测的明确覆盖项</small></div><span id="configEditorState">未修改</span></div>
+          <div class="config-form-grid">
+            <label class="config-field config-field-wide"><span>标的池</span><input id="configUniverse" type="text" placeholder="例如 AAPL, MSFT, SPY" /><small>用英文逗号分隔代码</small></label>
+            <label class="config-field"><span>回测周期</span><select id="configPeriodPreset"><option value="10y">近 10 年</option><option value="5y">近 5 年</option><option value="3y">近 3 年</option><option value="1y">近 1 年</option><option value="custom">自定义</option></select></label>
+            <label class="config-field"><span>开始日期</span><input id="configPeriodStart" type="date" /></label>
+            <label class="config-field"><span>结束日期</span><input id="configPeriodEnd" type="date" /></label>
+            <label class="config-field"><span>信号回看窗口</span><input id="configLookback" type="number" min="1" max="10000" step="1" /></label>
+            <label class="config-field"><span>调仓频率</span><select id="configRebalance"><option value="1d">每日</option><option value="1wk">每周</option><option value="1mo">每月</option></select></label>
+            <label class="config-field"><span>单标的最大权重</span><input id="configMaxWeight" type="number" min="0" max="1" step="0.01" /><small>0.5 表示 50%</small></label>
+            <label class="config-field"><span>佣金率</span><input id="configCommission" type="number" min="0" max="1" step="0.00001" /></label>
+            <label class="config-field"><span>滑点</span><input id="configSlippage" type="number" min="0" max="1" step="0.00001" /></label>
+            <label class="config-field"><span>成交时点</span><select id="configFillTime"><option value="next_open">下一交易日开盘</option><option value="same_close">当日收盘</option></select></label>
+            <label class="config-field"><span>比较基准</span><input id="configBenchmark" type="text" placeholder="例如 SPY 或 沪深300" /></label>
+            <label class="config-field config-check"><input id="configAllowCash" type="checkbox" /><span>无信号时允许空仓</span></label>
+            <label class="config-field config-check"><input id="configTPlusOne" type="checkbox" /><span>按 T+1 结算</span></label>
+          </div>
+          <div class="config-editor-actions"><button class="ghost-button" type="button" id="resetConfigButton">恢复当前规格</button><button class="primary-button compact-primary" type="button" id="saveConfigButton">保存配置</button><button class="primary-button compact-primary" type="button" id="applyConfigButton">保存并重新生成策略</button></div>
         </div>
         <div class="config-summary">
           <div><span class="config-label">数据集</span><strong>自动选择</strong><small>根据市场、频率和公司行动要求准备</small></div>

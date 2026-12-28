@@ -40,6 +40,7 @@ class RunRequest(BaseModel):
     period_start: date | None = None
     period_end: date | None = None
     confirmations: list[str] = Field(default_factory=list, max_length=20)
+    config_overrides: dict[str, Any] = Field(default_factory=dict)
 
 
 @app.get("/")
@@ -62,6 +63,7 @@ async def create_job(request: RunRequest) -> dict[str, Any]:
         period_start=request.period_start.isoformat() if request.period_start else None,
         period_end=request.period_end.isoformat() if request.period_end else None,
         confirmations=request.confirmations,
+        config_overrides=request.config_overrides,
     )
     return {"job_id": job.id, "status": job.status}
 
@@ -71,7 +73,7 @@ async def get_job(job_id: str) -> dict[str, Any]:
     job = orchestrator.jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "研究任务不存在")
-    return {"job_id": job.id, "prompt": job.prompt, "status": job.status, "created_at": job.created_at, "events": job.events, "data": job.data, "error": job.error, "demo": job.demo, "execute": job.execute, "period_preset": job.period_preset, "period_start": job.period_start, "period_end": job.period_end, "confirmations": job.confirmations}
+    return {"job_id": job.id, "prompt": job.prompt, "status": job.status, "created_at": job.created_at, "events": job.events, "data": job.data, "error": job.error, "demo": job.demo, "execute": job.execute, "period_preset": job.period_preset, "period_start": job.period_start, "period_end": job.period_end, "confirmations": job.confirmations, "config_overrides": job.config_overrides}
 
 
 @app.get("/api/projects")

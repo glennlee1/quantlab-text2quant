@@ -6,6 +6,9 @@
   let activeRun = false;
   let currentPrompt = '';
   let confirmedAssumptions = [];
+  let latestSpec = null;
+  let latestCode = '';
+  let configOverrides = {};
   const HISTORY_KEY = 'text2quant.research-history.v1';
 
   function readHistory() {
@@ -45,7 +48,13 @@
         : Array.isArray(detail.manifest?.confirmed_assumptions)
           ? detail.manifest.confirmed_assumptions
           : [];
+      const historicalOverrides = detail.config_overrides && typeof detail.config_overrides === 'object'
+        ? detail.config_overrides
+        : detail.manifest?.config_overrides && typeof detail.manifest.config_overrides === 'object'
+          ? detail.manifest.config_overrides
+          : {};
       confirmedAssumptions = historicalConfirmations;
+      configOverrides = historicalOverrides;
       const job = {
         job_id: detail.run_id,
         status: detail.status,
@@ -54,6 +63,7 @@
         data: detail.data || {},
         error: detail.error || null,
         confirmations: historicalConfirmations,
+        config_overrides: historicalOverrides,
       };
       seen = 0;
       if ($('#traceList')) $('#traceList').innerHTML = '';
@@ -142,6 +152,104 @@
     };
   }
 
+  function setConfigValue(id, value) {
+    const node = $(`#${id}`);
+    if (node && value !== undefined && value !== null) node.value = String(value);
+  }
+
+  function populateConfigForm(spec = latestSpec) {
+    if (!spec || Object.keys(configOverrides).length) return;
+    const execution = spec.execution || {};
+    const fees = execution.fees || {};
+    const period = spec.backtest_period || {};
+    const derived = spec.derived_parameters || {};
+    const universe = Array.isArray(spec.universe) ? spec.universe.map((item) => item?.symbol || item?.name).filter(Boolean) : [];
+    setConfigValue('configUniverse', universe.join(', '));
+    setConfigValue('configPeriodPreset', period.preset || $('#periodPreset')?.value || '10y');
+    setConfigValue('configPeriodStart', period.start || $('#periodStart')?.value || '');
+    setConfigValue('configPeriodEnd', period.end || $('#periodEnd')?.value || '');
+    setConfigValue('configLookback', spec.lookback || 20);
+    const frequency = derived.rebalance_frequency || (String(spec.rebalance || '').includes('周') ? '1wk' : String(spec.rebalance || '').includes('月') ? '1mo' : '1d');
+    setConfigValue('configRebalance', frequency);
+    setConfigValue('configMaxWeight', derived.default_max_position_weight ?? 0.5);
+    setConfigValue('configCommission', fees.commission_rate ?? 0.0003);
+    setConfigValue('configSlippage', execution.slippage ?? 0.0005);
+    setConfigValue('configFillTime', execution.fill_time || 'next_open');
+    setConfigValue('configBenchmark', spec.benchmark || '');
+    const cash = $('#configAllowCash');
+    if (cash) cash.checked = (spec.risk_controls || []).some((item) => String(item).includes('允许空仓'));
+    const tPlusOne = $('#configTPlusOne');
+    if (tPlusOne) tPlusOne.checked = Boolean(execution.t_plus_one);
+    configOverrides = {};
+    const state = $('#configEditorState');
+    if (state) state.textContent = '当前规格';
+  }
+
+  function readConfigForm() {
+    const symbols = String($('#configUniverse')?.value || '').split(',').map((item) => item.trim().toUpperCase()).filter(Boolean);
+    const period = {
+      preset: $('#configPeriodPreset')?.value || '10y',
+      start: $('#configPeriodStart')?.value || null,
+      end: $('#configPeriodEnd')?.value || null,
+    };
+    const numberValue = (id, fallback) => {
+      const value = Number.parseFloat($(`#${id}`)?.value);
+      return Number.isFinite(value) ? value : fallback;
+    };
+    return {
+      universe: symbols,
+      backtest_period: period,
+      lookback: Math.max(1, Math.round(numberValue('configLookback', 20))),
+      rebalance_frequency: $('#configRebalance')?.value || '1wk',
+      max_position_weight: Math.min(1, Math.max(0, numberValue('configMaxWeight', 0.5))),
+      benchmark: String($('#configBenchmark')?.value || '').trim(),
+      allow_cash: Boolean($('#configAllowCash')?.checked),
+      execution: {
+        fill_time: $('#configFillTime')?.value || 'next_open',
+        t_plus_one: Boolean($('#configTPlusOne')?.checked),
+        slippage: Math.min(1, Math.max(0, numberValue('configSlippage', 0.0005))),
+        fees: { commission_rate: Math.min(1, Math.max(0, numberValue('configCommission', 0.0003))) },
+      },
+    };
+  }
+
+  function syncPeriodControls(period) {
+    if (!period) return;
+    setConfigValue('periodPreset', period.preset || '10y');
+    setConfigValue('periodStart', period.start || '');
+    setConfigValue('periodEnd', period.end || '');
+    const hint = $('#periodHint');
+    if (hint && period.start && period.end) hint.textContent = `配置已应用，${period.start} 至 ${period.end}`;
+  }
+
+  function openConfigEditor() {
+    const panel = $('#configEditorPanel');
+    if (!panel) return;
+    populateConfigForm(latestSpec);
+    panel.hidden = false;
+    panel.scrollIntoView({behavior: 'smooth', block: 'center'});
+    window.setTimeout(() => $('#configUniverse')?.focus(), 250);
+  }
+
+  function saveConfig({run = false} = {}) {
+    if (!latestSpec && !currentPrompt) {
+      window.text2quantApi?.showToast('请先运行策略，让 Agent 生成可编辑配置');
+      return;
+    }
+    configOverrides = readConfigForm();
+    syncPeriodControls(configOverrides.backtest_period);
+    const state = $('#configEditorState');
+    if (state) state.textContent = '已保存，待重新生成';
+    window.text2quantApi?.showToast('配置已保存，将作为下一次策略生成的覆盖项');
+    if (run && currentPrompt) window.text2quantTransport?.run({prompt: currentPrompt, confirmations: confirmedAssumptions});
+  }
+
+  window.text2quantConfig = {
+    refresh: () => populateConfigForm(),
+    save: saveConfig,
+    getOverrides: () => ({...configOverrides}),
+  };
+
   $('#periodPreset')?.addEventListener('change', updatePeriodFromPreset);
   $('#periodStart')?.addEventListener('change', () => {
     const hint = $('#periodHint');
@@ -156,9 +264,14 @@
 
   function renderSpec(spec) {
     if (!spec) return;
+    latestSpec = spec;
+    populateConfigForm(spec);
     const strip = $('#assumptionStrip');
     const assumptions = [...(Array.isArray(spec.assumptions) ? spec.assumptions : []), spec.rebalance, spec.execution?.t_plus_one ? 'T+1' : 'T+0'].filter(Boolean).slice(0, 4);
-    if (strip) strip.innerHTML = `<span class="assumption-label">已识别假设</span>${assumptions.map((x) => `<span class="assumption-pill">${escapeHtml(x)}</span>`).join('')}<button class="text-button" type="button" data-action="edit-assumptions">查看并编辑</button>`;
+    if (strip) {
+      strip.innerHTML = `<span class="assumption-label">已识别假设</span>${assumptions.map((x) => `<span class="assumption-pill">${escapeHtml(x)}</span>`).join('')}<button class="text-button" type="button" data-action="edit-assumptions">查看并编辑</button>`;
+      strip.querySelector('[data-action="edit-assumptions"]')?.addEventListener('click', openConfigEditor);
+    }
     const title = $('#promptTitle');
     if (title && spec.strategy_name) title.textContent = spec.strategy_name;
     const preview = $('#specPreview');
@@ -185,7 +298,8 @@
 
   function renderCode(code, path) {
     const editor = $('#codeEditor');
-    if (editor && code) editor.textContent = code;
+    if (code) latestCode = code;
+    if (editor && code && document.querySelector('.code-tab.active')?.dataset.file !== 'config') editor.textContent = code;
     const title = $('#codeTitle');
     if (title && path) title.textContent = `策略代码 · ${path.split('\\').slice(-1)[0]}`;
   }
@@ -402,6 +516,7 @@
   function consume(job) {
     if (!job) return;
     if (job.prompt) currentPrompt = job.prompt;
+    if (job.config_overrides && typeof job.config_overrides === 'object' && Object.keys(job.config_overrides).length) configOverrides = job.config_overrides;
     if (job.events) {
       job.events.slice(seen).forEach((event) => {
         if (window.text2quantApi) window.text2quantApi.addAgentEvent({title: stageNames[event.stage] || event.stage, detail: event.message, status: event.status === 'completed' ? 'done' : event.status === 'failed' || event.status === 'blocked' ? 'error' : 'active', time: new Date(event.time).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})});
@@ -433,10 +548,14 @@
       if (traceList) traceList.innerHTML = '';
       if (window.text2quantApi) window.text2quantApi.setRunState('running', 'Agent 运行中');
       try {
-        if (prompt !== currentPrompt) confirmedAssumptions = [];
+        if (prompt !== currentPrompt) {
+          confirmedAssumptions = [];
+          configOverrides = {};
+        }
         if (Array.isArray(confirmations) && confirmations.length) confirmedAssumptions = confirmations;
         currentPrompt = prompt;
-        const response = await fetch('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, demo, execute, confirmations: confirmedAssumptions, ...period})});
+        if (Object.keys(configOverrides).length) configOverrides = {...configOverrides, backtest_period: period};
+        const response = await fetch('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, demo, execute, confirmations: confirmedAssumptions, config_overrides: configOverrides, ...period})});
         if (!response.ok) throw new Error(`任务创建失败 ${response.status}`);
         const created = await response.json();
         let done = false;
@@ -474,5 +593,31 @@
       return;
     }
     window.text2quantTransport.run({prompt: currentPrompt, confirmations});
+  });
+  $('#saveConfigButton')?.addEventListener('click', () => window.text2quantConfig?.save());
+  document.querySelectorAll('.code-tab').forEach((tab) => tab.addEventListener('click', () => {
+    const file = tab.dataset.file || 'strategy';
+    const editorWrap = $('#editorWrap');
+    const configPanel = $('#configEditorPanel');
+    if (file === 'config') {
+      if (editorWrap) editorWrap.hidden = true;
+      if (configPanel) configPanel.hidden = false;
+      window.text2quantConfig?.refresh();
+    } else {
+      if (editorWrap) editorWrap.hidden = false;
+      if (configPanel) configPanel.hidden = true;
+      if (file === 'strategy' && latestCode && $('#codeEditor')) $('#codeEditor').textContent = latestCode;
+    }
+  }));
+  document.querySelectorAll('[data-action="edit-assumptions"]').forEach((button) => button.addEventListener('click', openConfigEditor));
+  $('#resetConfigButton')?.addEventListener('click', () => {
+    configOverrides = {};
+    populateConfigForm(latestSpec);
+    window.text2quantApi?.showToast('已恢复当前策略规格');
+  });
+  $('#applyConfigButton')?.addEventListener('click', () => {
+    const toggle = $('#executeToggle');
+    if (toggle) toggle.checked = true;
+    window.text2quantConfig?.save({run: true});
   });
 })();

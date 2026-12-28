@@ -33,7 +33,7 @@ def coder_prompt(spec: dict[str, Any]) -> str:
 
 只输出一个 JSON 对象，不要 Markdown 代码围栏。字段必须包含
 code, filename, entrypoint, dependencies, notes。
-code 必须是完整 Python 源码，优先使用 AKQuant Strategy 风格。策略要把信号时间和成交时间分开，禁止读取未来 K 线，不能写文件、联网、下单或执行 shell。
+code 必须是完整、可审阅且包含关键逻辑的 Python 源码，不能只返回 skeleton、伪代码或 TODO。至少实现历史数据收集、指标或评分计算、信号生成、候选标的排序/选股、目标权重、调仓触发、成本/滑点参数、现金和仓位上限等风险限制，并把信号和成交时间分开。禁止读取未来 K 线，不能写文件、联网、下单或执行 shell。
 如果数据列或 AKQuant API 不确定，把风险写到 notes，而不是伪造接口。
 """
 
