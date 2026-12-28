@@ -89,6 +89,8 @@ pytest -q
 
 ## 项目资料
 
+- [产品重构 PRD v2](docs/PRD_v2.md)
+- [开源量化 GUI 调研与借鉴边界](docs/OSS_GUI_RESEARCH.md)
 - [产品 PRD](outputs/Quant-Workbench-PRD.md)
 - [量化 Agent 对标报告](outputs/quant-agent-benchmark.md)
 - [策略规格说明](docs/strategy-spec.md)

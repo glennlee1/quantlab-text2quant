@@ -15,7 +15,7 @@ from .orchestrator import Orchestrator
 
 ROOT = Path(__file__).resolve().parent.parent
 QUANTLAB = Path(os.getenv("QUANTLAB_ROOT", Path.home() / "Documents" / "Codex" / "QuantLab"))
-app = FastAPI(title="QuantLab Text2Quant Workbench", version="0.4.0")
+app = FastAPI(title="QuantLab Text2Quant Workbench", version="0.5.0")
 orchestrator = Orchestrator(ROOT, QUANTLAB)
 app.mount("/static", StaticFiles(directory=ROOT / "quant_workbench" / "static"), name="static")
 

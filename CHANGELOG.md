@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Reframed the product as a project-oriented research studio with a three-pane workspace layout.
+- Added the long-term product PRD and a documented open-source GUI research record.
+- Replaced the previous single-column visual hierarchy with dedicated research input, code/configuration, run trace, history and result regions.
+
 ## 0.4.0
 
 - Added an editable `config.json` panel for universe, period, lookback, rebalance, position limits, costs, execution timing, benchmark and cash rules.
