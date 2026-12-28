@@ -37,6 +37,15 @@
       const response = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
       if (!response.ok) throw new Error('运行记录不存在');
       const detail = await response.json();
+      // A historical run must carry only its own confirmations. Otherwise a
+      // confirmation entered for the currently active strategy could appear
+      // against a different run loaded from history.
+      const historicalConfirmations = Array.isArray(detail.confirmations)
+        ? detail.confirmations
+        : Array.isArray(detail.manifest?.confirmed_assumptions)
+          ? detail.manifest.confirmed_assumptions
+          : [];
+      confirmedAssumptions = historicalConfirmations;
       const job = {
         job_id: detail.run_id,
         status: detail.status,
@@ -44,6 +53,7 @@
         events: detail.events || [],
         data: detail.data || {},
         error: detail.error || null,
+        confirmations: historicalConfirmations,
       };
       seen = 0;
       if ($('#traceList')) $('#traceList').innerHTML = '';
@@ -180,6 +190,11 @@
     const spec = job?.data?.spec;
     if (!spec) {
       contract.hidden = true;
+      // A new run starts without a StrategySpec. Clear the previous run's
+      // confirmation form so stale assumptions cannot be edited or submitted
+      // while the new plan is still being generated.
+      const confirmationPanel = $('#confirmationPanel');
+      if (confirmationPanel) confirmationPanel.hidden = true;
       return;
     }
     const validation = job.data?.spec_validation || spec.spec_validation || {};
