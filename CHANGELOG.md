@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Reworked the workbench into a restrained light commercial interface inspired by mature productivity products such as Feishu and ByteDance internal tools.
+- Added a neutral canvas, white cards, a single blue action colour, clearer form controls and readable result hierarchy.
+- Kept the code editor dark for syntax readability and added an earlier responsive breakpoint for medium-width screens.
+
 ## 0.5.0
 
 - Reframed the product as a project-oriented research studio with a three-pane workspace layout.
