@@ -76,3 +76,7 @@ async def get_job(job_id: str) -> dict[str, Any]:
 async def projects() -> dict[str, Any]:
     return {"projects": [{"name": "QuantLab", "path": str(QUANTLAB), "status": "local"}], "strategies": len(list((QUANTLAB / "strategies").rglob("*.py"))) if (QUANTLAB / "strategies").exists() else 0}
 
+
+if __name__ == "__main__":
+    main()
+
