@@ -1,0 +1,251 @@
+(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const stageNames = { strategist: '策略设计 Agent', coder: '代码 Agent', backtester: '模拟回测 Agent', reviewer: '可靠性审查 Agent' };
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let seen = 0;
+  let activeRun = false;
+
+  function formatDate(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function updatePeriodFromPreset() {
+    const preset = $('#periodPreset');
+    const start = $('#periodStart');
+    const end = $('#periodEnd');
+    if (!preset || !start || !end || preset.value === 'custom') return;
+    const years = Number.parseInt(preset.value, 10);
+    if (!Number.isFinite(years)) return;
+    const endDate = new Date(`${end.value || '2026-12-23'}T00:00:00`);
+    endDate.setFullYear(endDate.getFullYear() - years);
+    start.value = formatDate(endDate);
+    const hint = $('#periodHint');
+    if (hint) hint.textContent = `已选择近 ${years} 年，${start.value} 至 ${end.value}`;
+  }
+
+  function selectedPeriod() {
+    return {
+      period_preset: $('#periodPreset')?.value || '10y',
+      period_start: $('#periodStart')?.value || null,
+      period_end: $('#periodEnd')?.value || null,
+    };
+  }
+
+  $('#periodPreset')?.addEventListener('change', updatePeriodFromPreset);
+  $('#periodStart')?.addEventListener('change', () => {
+    const hint = $('#periodHint');
+    if (hint) hint.textContent = `自定义周期，${$('#periodStart').value} 至 ${$('#periodEnd').value}`;
+    if ($('#periodPreset')) $('#periodPreset').value = 'custom';
+  });
+  $('#periodEnd')?.addEventListener('change', () => {
+    const hint = $('#periodHint');
+    if (hint) hint.textContent = `自定义周期，${$('#periodStart').value} 至 ${$('#periodEnd').value}`;
+    if ($('#periodPreset')) $('#periodPreset').value = 'custom';
+  });
+
+  function renderSpec(spec) {
+    if (!spec) return;
+    const strip = $('#assumptionStrip');
+    const assumptions = [...(Array.isArray(spec.assumptions) ? spec.assumptions : []), spec.rebalance, spec.execution?.t_plus_one ? 'T+1' : 'T+0'].filter(Boolean).slice(0, 4);
+    if (strip) strip.innerHTML = `<span class="assumption-label">已识别假设</span>${assumptions.map((x) => `<span class="assumption-pill">${escapeHtml(x)}</span>`).join('')}<button class="text-button" type="button" data-action="edit-assumptions">查看并编辑</button>`;
+    const title = $('#promptTitle');
+    if (title && spec.strategy_name) title.textContent = spec.strategy_name;
+    const preview = $('#specPreview');
+    if (preview) {
+      const asText = (value) => {
+        if (value === undefined || value === null || value === '') return '待确认';
+        if (typeof value === 'string') return value;
+        return JSON.stringify(value, null, 0);
+      };
+      const universe = (Array.isArray(spec.universe) ? spec.universe : []).map((item) => item?.name || item?.symbol).filter(Boolean);
+      const derived = Object.entries(spec.derived_parameters || {}).map(([key, value]) => `${key}=${asText(value)}`);
+      const features = [...(Array.isArray(spec.signal_features) ? spec.signal_features : []).map((item) => asText(item)), ...derived].filter(Boolean).slice(0, 6);
+      const questions = (Array.isArray(spec.open_questions) ? spec.open_questions : []).map((item) => asText(item)).filter(Boolean).slice(0, 3);
+      preview.innerHTML = `<div class="spec-preview-head"><span>量化化后的策略规格</span><b>${escapeHtml(spec.strategy_type || '待识别策略')}</b></div><p class="spec-normalized">${escapeHtml(asText(spec.normalized_strategy || spec.objective))}</p><div class="spec-grid"><div><small>标的范围</small><strong>${escapeHtml(universe.length ? universe.join(' · ') : '等待用户指定')}</strong></div><div><small>信号与调仓</small><strong>${escapeHtml(asText(spec.signal_logic))}</strong></div><div><small>组合构建</small><strong>${escapeHtml(asText(spec.portfolio_construction || spec.rebalance))}</strong></div><div><small>成交口径</small><strong>${escapeHtml(asText(spec.execution?.fill_time || 'next_open'))} · ${spec.execution?.t_plus_one ? 'T+1' : 'T+0'}</strong></div></div>${features.length ? `<div class="spec-tags">${features.map((item) => `<span>${escapeHtml(item)}</span>`).join('')}</div>` : ''}${questions.length ? `<div class="spec-questions"><small>需要你确认</small>${questions.map((item) => `<span>${escapeHtml(item)}</span>`).join('')}</div>` : ''}`;
+      preview.hidden = false;
+    }
+  }
+
+  function renderCode(code, path) {
+    const editor = $('#codeEditor');
+    if (editor && code) editor.textContent = code;
+    const title = $('#codeTitle');
+    if (title && path) title.textContent = `策略代码 · ${path.split('\\').slice(-1)[0]}`;
+  }
+
+  function renderEquityChart(backtest) {
+    const chart = $('#equityChart');
+    const empty = $('#equityEmpty');
+    const legend = $('#equityLegend');
+    if (!chart || !empty) return;
+    const source = backtest?.equity_series || backtest?.equity_curve || backtest?.equity || [];
+    const rows = (Array.isArray(source) ? source : [])
+      .map((row, index) => typeof row === 'number' ? {date: String(index + 1), strategy: row} : {...row, date: row?.date || row?.timestamp || row?.time || String(index + 1)})
+      .filter((row) => Number.isFinite(Number(row?.strategy ?? row?.value)));
+    rows.forEach((row) => { if (row.strategy === undefined) row.strategy = row.value; });
+    if (rows.length < 2) {
+      chart.hidden = true;
+      if (legend) legend.hidden = true;
+      empty.hidden = false;
+      return;
+    }
+    const strategyBase = Number(rows[0].strategy) || 1;
+    const benchmarkBase = Number(rows[0].benchmark) || strategyBase;
+    const points = rows.map((row) => ({
+      date: String(row.date || ''),
+      strategy: (Number(row.strategy) / strategyBase) * 100,
+      benchmark: Number.isFinite(Number(row.benchmark)) ? (Number(row.benchmark) / benchmarkBase) * 100 : null,
+    }));
+    const values = points.flatMap((row) => [row.strategy, row.benchmark].filter((value) => value !== null));
+    let min = Math.min(...values);
+    let max = Math.max(...values);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+    if (max - min < 1) { min -= 1; max += 1; }
+    const left = 55, right = 780, top = 18, bottom = 220;
+    const x = (index) => left + (index / Math.max(points.length - 1, 1)) * (right - left);
+    const y = (value) => bottom - ((value - min) / (max - min)) * (bottom - top);
+    const path = (key) => {
+      let output = '';
+      let started = false;
+      points.forEach((row, index) => {
+        if (!Number.isFinite(Number(row[key]))) { started = false; return; }
+        output += `${started ? 'L' : 'M'} ${x(index).toFixed(2)} ${y(row[key]).toFixed(2)} `;
+        started = true;
+      });
+      return output.trim();
+    };
+    const benchmarkPath = points.some((row) => row.benchmark !== null)
+      ? `<path class="line-path benchmark-path" d="${path('benchmark')}"/>`
+      : '';
+    const grid = [0, 1, 2, 3].map((index) => {
+      const value = max - ((max - min) * index / 3);
+      const yy = y(value).toFixed(2);
+      return `<line x1="${left}" x2="${right}" y1="${yy}" y2="${yy}"/><text x="8" y="${(Number(yy) + 4).toFixed(2)}">${value.toFixed(0)}</text>`;
+    }).join('');
+    const labels = [0, Math.floor((points.length - 1) / 2), points.length - 1]
+      .filter((index, position, valuesAt) => valuesAt.indexOf(index) === position)
+      .map((index) => `<text x="${x(index).toFixed(2)}" y="248" text-anchor="middle">${escapeHtml(points[index].date.slice(0, 7))}</text>`)
+      .join('');
+    chart.innerHTML = `<defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#16846d" stop-opacity=".22"/><stop offset="100%" stop-color="#16846d" stop-opacity="0"/></linearGradient></defs><g class="chart-grid">${grid}</g><path class="area-path" d="${path('strategy')} L ${x(points.length - 1).toFixed(2)} ${bottom} L ${left} ${bottom} Z"/><path class="line-path strategy-path" d="${path('strategy')}"/>${benchmarkPath}<circle class="chart-end" cx="${x(points.length - 1).toFixed(2)}" cy="${y(points[points.length - 1].strategy).toFixed(2)}" r="4"/>${points[points.length - 1].benchmark !== null ? `<circle class="benchmark-end" cx="${x(points.length - 1).toFixed(2)}" cy="${y(points[points.length - 1].benchmark).toFixed(2)}" r="3"/>` : ''}${labels}`;
+    chart.hidden = false;
+    if (legend) legend.hidden = false;
+    empty.hidden = true;
+  }
+
+  function renderMetrics(backtest) {
+    const chartTitle = $('#equityEmptyTitle');
+    const chartText = $('#equityEmptyText');
+    const chartCaption = $('#equityChartCaption');
+    const resultId = document.querySelector('.result-id');
+    if (resultId) resultId.textContent = backtest?.run_id || (backtest ? '未生成结果' : '尚未运行');
+    if (!backtest) {
+      renderEquityChart(null);
+      if (chartTitle) chartTitle.textContent = '等待回测数据';
+      if (chartText) chartText.textContent = '先选择回测周期并运行策略。未生成真实曲线前不会显示示意数据。';
+      if (chartCaption) chartCaption.textContent = '完成回测后显示策略与基准';
+      return;
+    }
+    const m = backtest?.metrics || {};
+    if (!Object.keys(m).length) {
+      renderEquityChart(backtest);
+      document.querySelectorAll('.metric-card strong').forEach((node) => { node.textContent = '—'; });
+      document.querySelectorAll('.metric-card small').forEach((node) => { node.textContent = backtest.status === 'WAITING_CONFIRMATION' ? '等待允许本地回测' : '暂无指标'; });
+      if (chartTitle) chartTitle.textContent = backtest.status === 'WAITING_CONFIRMATION' ? '等待允许本地回测' : '等待回测数据';
+      if (chartText) chartText.textContent = backtest.status === 'WAITING_CONFIRMATION' ? '当前策略尚未执行。勾选“允许本地执行策略代码”后才会生成真实结果。' : '回测没有返回可绘制的权益序列。';
+      if (chartCaption) chartCaption.textContent = '尚未生成结果';
+      return;
+    }
+    const cards = document.querySelectorAll('.metric-card');
+    renderEquityChart(backtest);
+    const values = [
+      [`${Number(m.total_return_pct ?? 0).toFixed(2)}%`, `年化 ${Number(m.cagr_pct ?? 0).toFixed(2)}%`],
+      [`${Number(m.max_drawdown_pct ?? 0).toFixed(2)}%`, '相对历史高点'],
+      [Number(m.sharpe ?? 0).toFixed(2), '每日收益，0% 无风险利率'],
+      ['—', '等待完整成交明细'],
+    ];
+    cards.forEach((card, i) => {
+      const strong = card.querySelector('strong');
+      const small = card.querySelector('small');
+      if (strong) strong.textContent = values[i][0];
+      if (small) small.textContent = values[i][1];
+      if (i === 1 && strong) strong.classList.add('negative');
+    });
+    if (chartTitle) chartTitle.textContent = '回测指标已返回';
+    if (chartText) chartText.textContent = '曲线已按所选周期绘制策略与等权基准。';
+    if (chartCaption) {
+      const coverage = backtest.coverage || {};
+      chartCaption.textContent = coverage.start && coverage.end ? `${coverage.start} 至 ${coverage.end}` : '真实数据';
+    }
+    if (resultId && backtest?.run_id) resultId.textContent = backtest.run_id;
+  }
+
+  function renderReview(review) {
+    if (!review) return;
+    const pane = $('#reliabilityPane');
+    if (!pane) return;
+    const overall = review.overall || 'WARN';
+    const score = review.score ?? '—';
+    pane.innerHTML = `<div class="reliability-header"><span class="reliability-score">${escapeHtml(score)}</span><div><strong>可靠性评分 · ${overall === 'PASS' ? '通过' : overall === 'BLOCK' ? '阻断' : '需复核'}</strong><p>以下检查由规则 Agent 和本地 Codex 审查 Agent 合并生成。</p></div></div><div class="checks-grid">${(review.checks || []).map((c) => `<div class="check-row ${c.status === 'PASS' ? 'pass' : 'warn'}"><span>${c.status === 'PASS' ? '✓' : '!'}</span><div><strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(c.evidence)}<br/>${escapeHtml(c.recommendation)}</small></div><b>${c.status === 'PASS' ? '通过' : c.status === 'BLOCK' ? '阻断' : '关注'}</b></div>`).join('')}</div>`;
+  }
+
+  function consume(job) {
+    if (!job) return;
+    if (job.events) {
+      job.events.slice(seen).forEach((event) => {
+        if (window.text2quantApi) window.text2quantApi.addAgentEvent({title: stageNames[event.stage] || event.stage, detail: event.message, status: event.status === 'completed' ? 'done' : event.status === 'failed' || event.status === 'blocked' ? 'error' : 'active', time: new Date(event.time).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})});
+      });
+      seen = job.events.length;
+    }
+    renderSpec(job.data?.spec);
+    renderCode(job.data?.code, job.data?.strategy_path);
+    renderMetrics(job.data?.backtest);
+    renderReview(job.data?.review);
+  }
+
+  window.text2quantTransport = {
+    async run({ prompt }) {
+      if (activeRun) return null;
+      activeRun = true;
+      seen = 0;
+      const execute = Boolean($('#executeToggle')?.checked);
+      const demo = !execute;
+      const period = selectedPeriod();
+      const button = $('#runButton');
+      const traceList = $('#traceList');
+      if (button) {
+        button.disabled = true;
+        button.innerHTML = '<span class="spinner"></span> Agent 运行中';
+      }
+      if (traceList) traceList.innerHTML = '';
+      if (window.text2quantApi) window.text2quantApi.setRunState('running', 'Agent 运行中');
+      try {
+        const response = await fetch('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, demo, execute, ...period})});
+        if (!response.ok) throw new Error(`任务创建失败 ${response.status}`);
+        const created = await response.json();
+        let done = false;
+        const deadline = Date.now() + 15 * 60 * 1000;
+        while (!done) {
+          if (Date.now() > deadline) throw new Error('任务运行超过 15 分钟，已停止轮询。请查看本地 Codex 日志');
+          const item = await fetch(`/api/jobs/${created.job_id}`).then((r) => r.json());
+          consume(item);
+          done = item.status === 'completed' || item.status === 'failed';
+          if (!done) await new Promise((resolve) => setTimeout(resolve, 850));
+        }
+        const final = await fetch(`/api/jobs/${created.job_id}`).then((r) => r.json());
+        consume(final);
+        if (window.text2quantApi) window.text2quantApi.renderRun({status: final.status === 'completed' ? 'done' : 'error', error: final.error ? {message: final.error} : null});
+        if (window.text2quantApi) window.text2quantApi.showToast(final.status === 'completed' ? '多 Agent 研究闭环已完成' : '研究任务失败，请查看轨迹');
+        return final;
+      } finally {
+        activeRun = false;
+        if (button) {
+          button.disabled = false;
+          button.innerHTML = '<span class="play-icon">▶</span>再次运行';
+        }
+      }
+    },
+  };
+})();

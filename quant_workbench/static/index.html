@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="text2quant 本地量化研究工作台静态原型">
+  <title>text2quant · 本地量化工作台</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div>
+          <div class="brand-name">text2quant</div>
+          <div class="brand-subtitle">本地量化研究工作台</div>
+        </div>
+      </div>
+      <div class="project-switcher" title="当前项目">
+        <span class="status-dot"></span>
+        <span>QuantLab · 本地项目</span>
+        <span class="chevron">⌄</span>
+      </div>
+      <div class="topbar-actions">
+        <span class="run-state" id="runState"><span class="state-dot idle"></span>就绪</span>
+        <button class="icon-button" type="button" aria-label="帮助" title="快捷键与帮助">?</button>
+        <div class="avatar" aria-label="本地用户">TU</div>
+      </div>
+    </header>
+
+    <main class="workbench" aria-label="text2quant 工作台">
+      <section class="zone prompt-zone" aria-labelledby="promptTitle">
+        <div class="zone-header">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-number">01</span>自然语言输入</div>
+            <h1 id="promptTitle">把研究想法变成可复现的回测</h1>
+          </div>
+          <span class="soft-badge">本地执行</span>
+        </div>
+        <p class="zone-description">描述标的、信号、成本和验证要求。Agent 会先生成计划，再等待你确认后运行。</p>
+        <label class="sr-only" for="promptInput">回测需求</label>
+        <textarea id="promptInput" class="prompt-input" rows="4">例如：用 20 日和 60 日均线做 AAPL、MSFT 趋势策略。金叉买入，死叉卖出，每周检查一次，单只股票最多 50% 仓位。请补齐交易成本、滑点、样本外验证和风险控制。</textarea>
+        <div class="period-controls" aria-label="回测周期">
+          <label><span>回测周期</span><select id="periodPreset"><option value="10y" selected>近 10 年</option><option value="5y">近 5 年</option><option value="3y">近 3 年</option><option value="1y">近 1 年</option><option value="custom">自定义</option></select></label>
+          <label><span>开始日期</span><input id="periodStart" type="date" value="2016-12-23"></label>
+          <label><span>结束日期</span><input id="periodEnd" type="date" value="2026-12-23"></label>
+          <small id="periodHint">周期会写入策略规格和回测清单</small>
+        </div>
+        <div class="prompt-footer">
+          <div class="prompt-hints"><span class="hint-chip">⌘ ↵ 运行</span><span class="hint-chip">/ 插入模板</span><span class="hint-chip">数据不会上传</span><label class="execute-toggle" title="关闭时只展示已验证演示结果，不执行刚生成的代码"><input id="executeToggle" type="checkbox" />允许本地执行策略代码</label></div>
+          <button class="primary-button" id="runButton" type="button"><span class="play-icon">▶</span>生成计划并运行</button>
+        </div>
+        <div class="assumption-strip" id="assumptionStrip">
+          <span class="assumption-label">已识别假设</span>
+          <span class="assumption-pill">等待识别策略类型</span>
+          <span class="assumption-pill">等待提取信号规则</span>
+          <span class="assumption-pill">自动补齐交易口径</span>
+          <span class="assumption-pill">自动生成验证问题</span>
+          <button class="text-button" type="button" data-action="edit-assumptions">查看并编辑</button>
+        </div>
+        <div class="spec-preview" id="specPreview" hidden aria-live="polite"></div>
+      </section>
+
+      <section class="zone trace-zone" aria-labelledby="traceTitle">
+        <div class="zone-header compact">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-number">02</span>Agent 轨迹</div>
+            <h2 id="traceTitle">可观察的研究过程</h2>
+          </div>
+          <button class="text-button" type="button" data-action="clear-trace">清空</button>
+        </div>
+        <div class="trace-meta"><span class="trace-live"><span class="pulse"></span>本地 Agent</span><span id="traceTimer">00:00</span></div>
+        <ol class="trace-list" id="traceList">
+          <li class="trace-item pending">
+            <span class="trace-marker">·</span>
+            <div><strong>等待开始</strong><span>输入自然语言策略并点击“生成计划并运行”</span></div>
+            <time>—</time>
+          </li>
+        </ol>
+        <div class="trace-footer"><button class="ghost-button" type="button" data-action="open-logs">打开完整日志</button><span>只读轨迹 · 可复制</span></div>
+      </section>
+
+      <section class="zone code-zone" aria-labelledby="codeTitle">
+        <div class="zone-header compact">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-number">03</span>代码 / 配置</div>
+            <h2 id="codeTitle">策略与运行口径</h2>
+          </div>
+          <div class="code-actions"><span class="saved-state"><span class="saved-dot"></span>已保存</span><button class="ghost-button" type="button" data-action="open-git">Git 历史</button></div>
+        </div>
+        <div class="code-tabs" role="tablist" aria-label="项目文件">
+          <button class="code-tab active" type="button" role="tab" aria-selected="true" data-file="strategy">strategy.py</button>
+          <button class="code-tab" type="button" role="tab" aria-selected="false" data-file="config">config.json</button>
+          <button class="code-tab" type="button" role="tab" aria-selected="false" data-file="manifest">data_manifest.json</button>
+        </div>
+        <div class="editor-wrap">
+          <div class="editor-gutter" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div>
+          <pre class="code-editor" id="codeEditor" tabindex="0" aria-label="代码预览"><code><span class="kw">class</span> <span class="type">GeneratedStrategy</span>(<span class="type">Strategy</span>):
+    <span class="str">&quot;&quot;&quot;由自然语言策略规格生成，信号和成交时点分离。&quot;&quot;&quot;</span>
+    <span class="kw">def</span> <span class="fn">on_bar</span>(<span class="self">self</span>, bar: <span class="type">Bar</span>):
+        <span class="cm"># 只使用当前及历史数据，成交时点单独处理</span>
+        <span class="kw">if</span> <span class="self">self</span>.is_rebalance_day(bar.timestamp):
+            signal_value = <span class="self">self</span>.compute_signal(bar.symbol)
+            <span class="self">self</span>.apply_position(signal_value, fill_time=<span class="str">&quot;next_open&quot;</span>)
+        <span class="self">self</span>.risk_guard(max_drawdown=<span class="num">0.20</span>)</code></pre>
+        </div>
+        <div class="config-summary">
+          <div><span class="config-label">数据集</span><strong>自动选择</strong><small>根据市场、频率和公司行动要求准备</small></div>
+          <div><span class="config-label">交易规则</span><strong>按策略规格生成</strong><small>成本、滑点、成交时点和结算规则显式记录</small></div>
+          <div><span class="config-label">验证</span><strong>待确认 OOS</strong><small>基准、样本外区间和压力测试由 Agent 补齐</small></div>
+        </div>
+      </section>
+
+      <section class="zone results-zone" aria-labelledby="resultsTitle">
+        <div class="zone-header compact">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-number">04</span>回测结果 / 可靠性报告</div>
+            <h2 id="resultsTitle">表现可解释，结论可复核</h2>
+          </div>
+          <div class="result-actions"><span class="result-id">尚未运行</span><button class="icon-button" type="button" aria-label="导出结果" title="导出结果" data-action="export">↗</button></div>
+        </div>
+        <div class="result-tabs" role="tablist" aria-label="回测结果标签页">
+          <button class="result-tab active" type="button" role="tab" aria-selected="true" data-result-tab="summary">摘要</button>
+          <button class="result-tab" type="button" role="tab" aria-selected="false" data-result-tab="trades">成交 <span class="tab-count">—</span></button>
+          <button class="result-tab" type="button" role="tab" aria-selected="false" data-result-tab="reliability">可靠性 <span class="reliability-count">—</span></button>
+        </div>
+        <div class="result-pane" id="summaryPane">
+          <div class="metric-grid">
+            <div class="metric-card highlight"><span>总收益</span><strong>—</strong><small>等待策略回测</small></div>
+            <div class="metric-card"><span>最大回撤</span><strong class="negative">—</strong><small>等待策略回测</small></div>
+            <div class="metric-card"><span>夏普比率</span><strong>—</strong><small>等待策略回测</small></div>
+            <div class="metric-card"><span>换手率</span><strong>—</strong><small>等待成交明细</small></div>
+          </div>
+          <div class="chart-card chart-empty-card" id="equityChartCard">
+            <div class="chart-header"><div><strong>权益曲线</strong><span id="equityChartCaption">完成回测后显示策略与基准</span></div><div class="legend" id="equityLegend" hidden><span><i class="legend-line"></i>策略</span><span><i class="legend-line benchmark"></i>等权基准</span></div></div>
+            <svg class="equity-chart" id="equityChart" viewBox="0 0 800 260" role="img" aria-label="策略与基准权益曲线" hidden></svg>
+            <div class="chart-empty" id="equityEmpty" role="status">
+              <div class="chart-empty-icon">⌁</div>
+              <strong id="equityEmptyTitle">等待回测数据</strong>
+              <p id="equityEmptyText">先选择回测周期并运行策略。未生成真实曲线前不会显示示意数据。</p>
+            </div>
+          </div>
+        </div>
+        <div class="result-pane hidden" id="tradesPane">
+          <div class="result-empty"><strong>等待成交明细</strong><p>完成回测后，这里会显示入场、出场、持有期、收益和交易成本。</p></div>
+        </div>
+        <div class="result-pane hidden" id="reliabilityPane">
+          <div class="result-empty"><strong>等待可靠性检查</strong><p>回测完成后，Agent 会检查未来函数、数据完整性、样本外稳定性和金融可解释性。</p></div>
+        </div>
+        <div class="result-footnote"><span class="mini-lock">▣</span>运行记录包含数据集哈希、Git commit、引擎版本、随机种子和完整配置</div>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script><script src="/static/integration.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://text2quant.local/schemas/financial-reliability-review-1.0.json",
+  "title": "Text2Quant Financial Reliability Review",
+  "type": "object",
+  "required": ["schema_version", "review_id", "reviewed_at", "engine", "input", "summary", "findings", "assumptions"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "review_id": {"type": "string", "minLength": 1},
+    "reviewed_at": {"type": "string", "format": "date-time"},
+    "engine": {"type": "object", "required": ["name", "version", "execution"], "properties": {"name": {"type": "string"}, "version": {"type": "string"}, "execution": {"const": "static_only"}}, "additionalProperties": true},
+    "input": {"type": "object", "required": ["strategy_path", "strategy_sha256"], "properties": {"strategy_path": {"type": "string"}, "strategy_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "manifest_schema_version": {}, "market": {}}, "additionalProperties": true},
+    "summary": {"type": "object", "required": ["overall_status", "severity_counts", "status_counts", "by_category"], "properties": {"overall_status": {"enum": ["pass", "warn", "fail"]}, "severity_counts": {"$ref": "#/$defs/countMap"}, "status_counts": {"$ref": "#/$defs/countMap"}, "by_category": {"type": "object", "additionalProperties": {"$ref": "#/$defs/countMap"}}}, "additionalProperties": true},
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "assumptions": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "countMap": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "finding": {"type": "object", "required": ["rule_id", "category", "severity", "status", "title", "message", "remediation", "confidence", "evidence"], "properties": {"rule_id": {"type": "string"}, "category": {"enum": ["lookahead_bias", "survivorship_bias", "corporate_actions", "limit_up_down", "suspension", "settlement_t1", "transaction_costs", "financial_explainability", "data_provenance", "validation", "artifact_integrity"]}, "severity": {"enum": ["critical", "high", "medium", "low", "info"]}, "status": {"enum": ["pass", "warn", "fail", "not_checked"]}, "title": {"type": "string"}, "message": {"type": "string"}, "remediation": {"type": "string"}, "confidence": {"type": "number", "minimum": 0, "maximum": 1}, "evidence": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {"kind": {"enum": ["source", "manifest"]}, "path": {"type": "string"}, "line": {"type": "integer", "minimum": 1}, "snippet": {"type": "string"}, "value": {}, "pattern_detected": {"type": "boolean"}}, "additionalProperties": true}}}, "additionalProperties": true}
+  }
+}

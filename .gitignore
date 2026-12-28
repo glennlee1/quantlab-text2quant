@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local research data and generated runs
+.research_repos/
+runs/
+work/
+aktools_log.log
+*.sqlite
+*.db
+*.parquet
+*.feather
+*.pkl
+
+# Local QuantLab checkout
+QuantLab/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Generated reports and browser artifacts
+outputs/*.html
+outputs/*.pdf
+outputs/*.zip
+work/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
