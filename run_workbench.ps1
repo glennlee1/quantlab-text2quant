@@ -14,6 +14,12 @@ if (Test-Path -LiteralPath $python) {
     exit $LASTEXITCODE
 }
 
+$uvCommand = Get-Command -Name 'uv.exe' -ErrorAction SilentlyContinue
+if ($null -ne $uvCommand) {
+    & $uvCommand.Source 'run' '--no-project' '--with' 'fastapi' '--with' 'pydantic' '--with' 'uvicorn[standard]' 'uvicorn' 'quant_workbench.app:app' '--host' '127.0.0.1' '--port' "$Port"
+    exit $LASTEXITCODE
+}
+
 $pythonCommand = Get-Command -Name 'python.exe' -ErrorAction SilentlyContinue
 if ($null -eq $pythonCommand) {
     throw "找不到 QuantLab 虚拟环境中的 uvicorn，也找不到 python.exe。请先安装 Python 3.11+，再运行 pip install -r requirements.txt。"
