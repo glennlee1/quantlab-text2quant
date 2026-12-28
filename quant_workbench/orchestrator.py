@@ -389,6 +389,7 @@ class Job:
     period_start: str | None = None
     period_end: str | None = None
     period_preset: str = "10y"
+    confirmations: list[str] = field(default_factory=list)
     created_at: str = field(default_factory=_now)
     status: str = "queued"
     events: list[dict[str, Any]] = field(default_factory=list)
@@ -417,8 +418,9 @@ class Orchestrator:
         period_start: str | None = None,
         period_end: str | None = None,
         period_preset: str = "10y",
+        confirmations: list[str] | None = None,
     ) -> Job:
-        job = Job(uuid.uuid4().hex[:12], prompt.strip(), demo, execute, period_start, period_end, period_preset)
+        job = Job(uuid.uuid4().hex[:12], prompt.strip(), demo, execute, period_start, period_end, period_preset, list(confirmations or []))
         self.jobs[job.id] = job
         asyncio.create_task(self.run(job))
         return job
@@ -430,13 +432,17 @@ class Orchestrator:
             job.status = "running"
             job.event("orchestrator", "running", "已创建独立研究任务")
 
+            strategy_request = job.prompt
+            if job.confirmations:
+                strategy_request += "\n\n用户已确认以下研究口径，请将其写入策略规格并据此继续\n" + "\n".join(f"- {item}" for item in job.confirmations)
+
             job.event("strategist", "running", "策略设计 Agent 正在拆解自然语言需求")
-            spec_result = await self.gateway.ask(strategist_prompt(job.prompt, job.period_start, job.period_end), use_user_config=True)
-            spec = spec_result.parsed or fallback_spec(job.prompt)
+            spec_result = await self.gateway.ask(strategist_prompt(strategy_request, job.period_start, job.period_end), use_user_config=True)
+            spec = spec_result.parsed or fallback_spec(strategy_request)
             if not isinstance(spec, dict) or not isinstance(spec.get("universe"), list):
-                spec = fallback_spec(job.prompt)
+                spec = fallback_spec(strategy_request)
             else:
-                spec = enrich_spec(spec, job.prompt)
+                spec = enrich_spec(spec, strategy_request)
             spec["backtest_period"] = {
                 "preset": job.period_preset,
                 "start": job.period_start,
@@ -498,6 +504,7 @@ class Orchestrator:
                 "job_id": job.id,
                 "created_at": job.created_at,
                 "prompt": job.prompt,
+                "confirmed_assumptions": job.confirmations,
                 "strategy_path": str(strategy_path),
                 "requested_by": "local_text2quant",
                 "engine": "AKQuant",
@@ -711,6 +718,7 @@ class Orchestrator:
                 "events": job.events,
                 "data": job.data,
                 "error": job.error,
+                "confirmations": job.confirmations,
                 "manifest": self._read_json_file(run_dir / "run_manifest.json"),
             }
         if not run_dir.is_dir():

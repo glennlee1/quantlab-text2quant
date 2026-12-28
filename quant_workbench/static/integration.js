@@ -4,6 +4,8 @@
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let seen = 0;
   let activeRun = false;
+  let currentPrompt = '';
+  let confirmedAssumptions = [];
   const HISTORY_KEY = 'text2quant.research-history.v1';
 
   function readHistory() {
@@ -207,6 +209,58 @@
     contract.hidden = false;
     const workflow = { plan: true, ground: Boolean(spec.data_requirements?.length), execute: job.data?.backtest?.status && !['WAITING_CONFIRMATION', 'BLOCKED'].includes(job.data.backtest.status), validate: Boolean(job.data?.review), revisit: Boolean((spec.open_questions || []).length || (job.data?.review?.warnings || []).length) };
     document.querySelectorAll('[data-workflow]').forEach((node) => node.classList.toggle('complete', Boolean(workflow[node.dataset.workflow])));
+    renderConfirmationPanel(job);
+  }
+
+  function defaultConfirmation(question) {
+    const text = String(question || '');
+    if (text.includes('持仓') || text.includes('权重')) return '接受当前默认的等权配置和仓位约束';
+    if (text.includes('样本外') || text.includes('基准')) return '接受当前验证计划，运行前再复核样本外区间和基准';
+    if (text.includes('代码') || text.includes('标的')) return '接受当前已识别标的，代码映射由数据阶段再次检查';
+    return '接受当前策略规格中的默认值';
+  }
+
+  function renderConfirmationPanel(job) {
+    const panel = $('#confirmationPanel');
+    const list = $('#confirmationQuestions');
+    if (!panel || !list) return;
+    const spec = job?.data?.spec;
+    const questions = Array.isArray(spec?.open_questions) ? spec.open_questions.filter(Boolean) : [];
+    if (!questions.length) {
+      panel.hidden = true;
+      return;
+    }
+    const existing = Array.isArray(job?.confirmations) && job.confirmations.length ? job.confirmations : confirmedAssumptions;
+    if (existing.length) confirmedAssumptions = existing;
+    const isConfirmed = confirmedAssumptions.length > 0;
+    list.innerHTML = questions.map((question, index) => {
+      const value = isConfirmed ? (confirmedAssumptions[index] || `接受当前默认值：${defaultConfirmation(question)}`) : '';
+      return `<div class="confirmation-question"><label for="confirmation-${index}">${escapeHtml(question)}</label><input id="confirmation-${index}" data-confirmation-index="${index}" type="text" value="${escapeHtml(value)}" placeholder="留空即接受：${escapeHtml(defaultConfirmation(question))}" ${isConfirmed ? 'disabled' : ''}></div>`;
+    }).join('');
+    const state = $('#confirmationState');
+    if (state) {
+      state.textContent = isConfirmed ? '已确认' : '等待确认';
+      state.className = `confirmation-state${isConfirmed ? ' confirmed' : ''}`;
+    }
+    const confirmButton = $('#confirmSpecButton');
+    if (confirmButton) { confirmButton.textContent = isConfirmed ? '已确认当前研究口径' : '确认当前研究口径'; confirmButton.disabled = isConfirmed; }
+    panel.hidden = false;
+  }
+
+  function collectConfirmations() {
+    const specQuestions = [...document.querySelectorAll('[data-confirmation-index]')];
+    confirmedAssumptions = specQuestions.map((input) => {
+      const question = input.closest('.confirmation-question')?.querySelector('label')?.textContent || '研究口径';
+      const answer = input.value.trim() || defaultConfirmation(question);
+      return `${question}。用户选择：${answer}`;
+    });
+    const state = $('#confirmationState');
+    if (state) { state.textContent = '已确认'; state.className = 'confirmation-state confirmed'; }
+    const button = $('#confirmSpecButton');
+    if (button) { button.textContent = '已确认当前研究口径'; button.disabled = true; }
+    document.querySelectorAll('[data-confirmation-index]').forEach((input) => { input.disabled = true; });
+    if (window.text2quantApi) window.text2quantApi.showToast('研究口径已确认，可以继续回测');
+    return confirmedAssumptions;
   }
 
   function renderEquityChart(backtest) {
@@ -326,6 +380,7 @@
 
   function consume(job) {
     if (!job) return;
+    if (job.prompt) currentPrompt = job.prompt;
     if (job.events) {
       job.events.slice(seen).forEach((event) => {
         if (window.text2quantApi) window.text2quantApi.addAgentEvent({title: stageNames[event.stage] || event.stage, detail: event.message, status: event.status === 'completed' ? 'done' : event.status === 'failed' || event.status === 'blocked' ? 'error' : 'active', time: new Date(event.time).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})});
@@ -341,7 +396,7 @@
   }
 
   window.text2quantTransport = {
-    async run({ prompt }) {
+    async run({ prompt, confirmations = [] }) {
       if (activeRun) return null;
       activeRun = true;
       seen = 0;
@@ -357,7 +412,10 @@
       if (traceList) traceList.innerHTML = '';
       if (window.text2quantApi) window.text2quantApi.setRunState('running', 'Agent 运行中');
       try {
-        const response = await fetch('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, demo, execute, ...period})});
+        if (prompt !== currentPrompt) confirmedAssumptions = [];
+        if (Array.isArray(confirmations) && confirmations.length) confirmedAssumptions = confirmations;
+        currentPrompt = prompt;
+        const response = await fetch('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, demo, execute, confirmations: confirmedAssumptions, ...period})});
         if (!response.ok) throw new Error(`任务创建失败 ${response.status}`);
         const created = await response.json();
         let done = false;
@@ -384,4 +442,16 @@
       }
     },
   };
+
+  $('#confirmSpecButton')?.addEventListener('click', collectConfirmations);
+  $('#confirmAndRunButton')?.addEventListener('click', () => {
+    const confirmations = confirmedAssumptions.length ? confirmedAssumptions : collectConfirmations();
+    const toggle = $('#executeToggle');
+    if (toggle) toggle.checked = true;
+    if (!currentPrompt) {
+      if (window.text2quantApi) window.text2quantApi.showToast('请先运行一次策略，让 Agent 生成待确认条件');
+      return;
+    }
+    window.text2quantTransport.run({prompt: currentPrompt, confirmations});
+  });
 })();

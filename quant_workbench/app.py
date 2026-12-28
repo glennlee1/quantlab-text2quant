@@ -15,7 +15,7 @@ from .orchestrator import Orchestrator
 
 ROOT = Path(__file__).resolve().parent.parent
 QUANTLAB = Path(os.getenv("QUANTLAB_ROOT", Path.home() / "Documents" / "Codex" / "QuantLab"))
-app = FastAPI(title="QuantLab Text2Quant Workbench", version="0.3.0")
+app = FastAPI(title="QuantLab Text2Quant Workbench", version="0.3.1")
 orchestrator = Orchestrator(ROOT, QUANTLAB)
 app.mount("/static", StaticFiles(directory=ROOT / "quant_workbench" / "static"), name="static")
 
@@ -39,6 +39,7 @@ class RunRequest(BaseModel):
     period_preset: str = "10y"
     period_start: date | None = None
     period_end: date | None = None
+    confirmations: list[str] = Field(default_factory=list, max_length=20)
 
 
 @app.get("/")
@@ -60,6 +61,7 @@ async def create_job(request: RunRequest) -> dict[str, Any]:
         period_preset=request.period_preset,
         period_start=request.period_start.isoformat() if request.period_start else None,
         period_end=request.period_end.isoformat() if request.period_end else None,
+        confirmations=request.confirmations,
     )
     return {"job_id": job.id, "status": job.status}
 
@@ -69,7 +71,7 @@ async def get_job(job_id: str) -> dict[str, Any]:
     job = orchestrator.jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "研究任务不存在")
-    return {"job_id": job.id, "prompt": job.prompt, "status": job.status, "created_at": job.created_at, "events": job.events, "data": job.data, "error": job.error, "demo": job.demo, "execute": job.execute, "period_preset": job.period_preset, "period_start": job.period_start, "period_end": job.period_end}
+    return {"job_id": job.id, "prompt": job.prompt, "status": job.status, "created_at": job.created_at, "events": job.events, "data": job.data, "error": job.error, "demo": job.demo, "execute": job.execute, "period_preset": job.period_preset, "period_start": job.period_start, "period_end": job.period_end, "confirmations": job.confirmations}
 
 
 @app.get("/api/projects")

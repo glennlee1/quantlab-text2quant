@@ -60,6 +60,12 @@
           <button class="text-button" type="button" data-action="edit-assumptions">查看并编辑</button>
         </div>
         <div class="spec-preview" id="specPreview" hidden aria-live="polite"></div>
+        <div class="confirmation-panel" id="confirmationPanel" hidden aria-live="polite">
+          <div class="confirmation-head"><div><span class="confirmation-kicker">研究口径确认</span><strong>请确认这些待补充条件</strong></div><span id="confirmationState" class="confirmation-state">等待确认</span></div>
+          <p class="confirmation-help">这些条件用于补齐 StrategySpec。你可以直接接受默认值，也可以修改后再继续。它和“允许本地执行策略代码”是两道独立确认。</p>
+          <div class="confirmation-questions" id="confirmationQuestions"></div>
+          <div class="confirmation-actions"><button class="ghost-button" type="button" id="confirmSpecButton">确认当前研究口径</button><button class="primary-button compact-primary" type="button" id="confirmAndRunButton">确认并允许本地回测</button></div>
+        </div>
       </section>
 
       <section class="zone trace-zone" aria-labelledby="traceTitle">

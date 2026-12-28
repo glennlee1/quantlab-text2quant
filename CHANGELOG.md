@@ -1,11 +1,18 @@
 # Changelog
 
+## 0.3.1
+
+- Added editable confirmation controls for StrategySpec open questions.
+- Added a separate action for confirming assumptions and enabling local backtests.
+- Persisted confirmed assumptions in the job payload and run manifest.
+
 ## 0.3.0
 
 - Added server-side run history and strategy inventory APIs.
 - Added a StrategySpec / ResearchCandidate contract card and workflow rail in the UI.
 - Added deterministic walk-forward, benchmark, capacity, anti-overfit, parameter-neighborhood and point-in-time validation planning.
 - Added grounding and validator stages to the observable Agent trace.
+- Added an actionable confirmation panel for open research questions and execution consent.
 
 ## 0.2.0
 

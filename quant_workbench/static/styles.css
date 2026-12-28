@@ -393,6 +393,21 @@ h2 { font-size: 22px; line-height: 1.3; }
 .history-row code { color: #9aa8ad; font-size: 9px; }
 .research-contract { margin: 0 25px 12px; padding: 13px 14px 11px; border: 1px solid #dcebe7; border-radius: 10px; background: #f8fcfb; }
 .research-contract[hidden] { display: none; }
+.confirmation-panel { margin: 0 25px 14px; padding: 14px; border: 1px solid #eadfbf; border-radius: 10px; background: #fffdf7; }
+.confirmation-panel[hidden] { display: none; }
+.confirmation-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.confirmation-kicker { display: block; color: #ad8d42; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+.confirmation-head strong { display: block; margin-top: 3px; color: #654f24; font-size: 13px; }
+.confirmation-state { padding: 4px 8px; border-radius: 100px; color: #906f2c; background: #fff0c7; font-size: 10px; white-space: nowrap; }
+.confirmation-state.confirmed { color: #177764; background: #e1f4ee; }
+.confirmation-help { margin: 8px 0 10px; color: #7d6a45; font-size: 11px; line-height: 1.55; }
+.confirmation-questions { display: grid; gap: 8px; }
+.confirmation-question { display: grid; gap: 5px; }
+.confirmation-question label { color: #6d5e3e; font-size: 11px; font-weight: 600; }
+.confirmation-question input { width: 100%; box-sizing: border-box; padding: 8px 9px; border: 1px solid #e8d8ad; border-radius: 7px; background: #fff; color: #4a4334; font: inherit; font-size: 12px; }
+.confirmation-question input:focus { outline: 2px solid rgba(193, 151, 54, .18); border-color: #c79e48; }
+.confirmation-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 11px; }
+.compact-primary { padding: 8px 12px; font-size: 11px; }
 .contract-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .contract-kicker { display: block; color: #7d9791; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
 .contract-head strong { display: block; margin-top: 3px; color: #294c49; font-size: 13px; }
@@ -417,6 +432,8 @@ h2 { font-size: 22px; line-height: 1.3; }
   .research-contract { margin-left: 18px; margin-right: 18px; }
   .contract-grid { grid-template-columns: 1fr 1fr; }
   .workflow-rail { flex-wrap: wrap; }
+  .confirmation-panel { margin-left: 18px; margin-right: 18px; }
+  .confirmation-actions { align-items: stretch; flex-direction: column; }
 }
 .result-empty { min-height: 180px; display: grid; align-content: center; justify-items: center; gap: 8px; padding: 28px 18px; text-align: center; color: #829399; }
 .result-empty strong { color: #2b454b; font-size: 16px; }
